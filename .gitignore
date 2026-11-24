@@ -1,0 +1,31 @@
+# Godot 4+ specific ignores
+.godot/
+.import/
+*.import
+*.translation
+export.cfg
+export_presets.cfg
+
+# Build & export outputs
+builds/
+exports/
+*.pck
+*.exe
+*.x86_64
+*.app
+*.dmg
+*.apk
+*.aab
+*.wasm
+
+# Mono / C# (if ever enabled)
+.mono/
+data_*/
+mono_crash.*.json
+
+# Temporary / OS files
+*.tmp
+*.bak
+*~
+.DS_Store
+Thumbs.db
