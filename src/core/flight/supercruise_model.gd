@@ -237,6 +237,13 @@ func request_drop(system: StarSystemModelScript) -> bool:
 	return true
 
 
+## Immediate drop regardless of speed (drive failure / empty tank).
+func force_drop(system: StarSystemModelScript) -> int:
+	if state != State.SUPERCRUISE:
+		return StepEvent.NONE
+	return _finish_drop(StepEvent.DROP_EMERGENCY, system)
+
+
 func set_throttle(value: float) -> void:
 	throttle = clampf(value, 0.0, 1.0)
 

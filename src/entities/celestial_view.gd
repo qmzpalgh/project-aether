@@ -10,6 +10,8 @@ const StarSystemModelScript := preload("res://src/core/astro/star_system_model.g
 
 const FARTHEST_SHELL_M := 200000.0
 const SHELL_RATIO := 0.75
+## Innermost shell shared by the fourth-nearest and farther bodies.
+const FAR_GROUP_M := 155000.0
 const MIN_ANGULAR_RADIUS := 0.0012
 const STAR_FIELD_RADIUS_M := 250000.0
 const STAR_FIELD_COUNT := 600
@@ -31,9 +33,30 @@ var _star_field: MultiMeshInstance3D = null
 
 func setup(p_system: StarSystemModelScript) -> void:
 	system = p_system
-	_build_star_field()
+	if _star_field == null:
+		_build_star_field()
 	for id in system.body_order:
 		_build_proxy(id)
+
+
+## Redraws another star system in place (hyperspace arrival).
+func rebuild(p_system: StarSystemModelScript) -> void:
+	for id in _proxies:
+		_proxies[id].queue_free()
+		_markers[id].queue_free()
+	_proxies.clear()
+	_markers.clear()
+	setup(p_system)
+
+
+## Draw distance by nearness rank. The nearest bodies keep wide shells (they can be large on screen and
+## terrain draws inside them); everything farther shares the remaining depth.
+static func get_shell_m(rank: int, count: int) -> float:
+	if count <= 4:
+		return FARTHEST_SHELL_M * pow(SHELL_RATIO, count - 1 - rank)
+	if rank < 3:
+		return FARTHEST_SHELL_M * pow(SHELL_RATIO, 3 - rank)
+	return lerpf(FAR_GROUP_M, FARTHEST_SHELL_M, float(rank - 2) / float(count - 3))
 
 
 func get_proxy(body_id: String) -> Node3D:
@@ -61,8 +84,9 @@ func update_view(
 		order.append([system.get_distance_to(id, camera_system), id])
 	order.sort_custom(func(a: Array, b: Array) -> bool: return a[0] > b[0])
 
-	var shell := FARTHEST_SHELL_M
-	for entry in order:
+	for k in range(order.size()):
+		var entry: Array = order[k]
+		var shell := get_shell_m(order.size() - 1 - k, order.size())
 		var distance: float = maxf(entry[0], 1.0)
 		var id: String = entry[1]
 		var body := system.get_body(id)
@@ -88,7 +112,6 @@ func update_view(
 			if id == nav_target_id:
 				marker.text += "\nETA %s" % nav_eta_text
 			marker.modulate = Color(1.0, 0.72, 0.2) if id == nav_target_id else Color(0.6, 0.85, 1.0, 0.7)
-		shell *= SHELL_RATIO
 
 
 func _build_proxy(id: String) -> void:
@@ -99,12 +122,12 @@ func _build_proxy(id: String) -> void:
 	_proxies[id] = proxy
 
 	var mat := StandardMaterial3D.new()
-	mat.albedo_color = BODY_COLORS[id]
+	mat.albedo_color = body.color if body.color.a > 0.0 else BODY_COLORS.get(id, Color(0.6, 0.6, 0.65))
 	mat.roughness = 0.95
 	if id == StarSystemModelScript.STAR or id == StarSystemModelScript.STATION:
 		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 
-	if id == StarSystemModelScript.STATION:
+	if id == StarSystemModelScript.STATION or body.kind == "site":
 		proxy.add_child(_make_ring_mesh(0.9, 1.1, 0.2, mat, true))
 	else:
 		var sphere := SphereMesh.new()

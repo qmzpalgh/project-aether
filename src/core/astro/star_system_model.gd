@@ -19,6 +19,8 @@ const NAV_TARGETS := [STATION, GAS_GIANT, MOON, STAR]
 
 var time_s: float = 0.0
 var body_order: Array[String] = []
+## Nav cycle order of this system.
+var nav_targets: Array = NAV_TARGETS.duplicate()
 
 var _bodies: Dictionary = {}
 var _positions: Dictionary = {}
@@ -84,6 +86,17 @@ func add_body(body: CelestialBodyScript) -> void:
 
 func get_body(body_id: String) -> CelestialBodyScript:
 	return _bodies.get(body_id, null) as CelestialBodyScript
+
+
+func has_body(body_id: String) -> bool:
+	return _bodies.has(body_id)
+
+
+## Next entry of this system's own nav cycle.
+func get_next_target(current: String) -> String:
+	if nav_targets.is_empty():
+		return STAR
+	return nav_targets[(nav_targets.find(current) + 1) % nav_targets.size()]
 
 
 func advance(dt: float) -> void:

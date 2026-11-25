@@ -1,4 +1,5 @@
 extends SceneTree
+## Stage 5 (galaxy map, hyperspace, fuel scooping) runs last, on top of the full earlier regression:
 ## Headless Stage 4b scene verification: orbit -> glide -> touchdown -> walk -> SRV -> launch on the landable moon,
 ## on top of the Stage 4a regression: 64-bit star system, floating-origin rebasing, and a full Supercruise
 ## round trip (station -> gas giant -> moon -> station), on top of the Stage 3 regression: power pips, Silent Running / auto-vent thermal loop,
@@ -7,13 +8,15 @@ extends SceneTree
 ##
 ## Usage:
 ##   godot --headless --path . -s res://tests/verify_scene.gd
+##   godot --headless --path . -s res://tests/verify_scene.gd -- --only=stage5   (development shortcut)
 
-const STAGE4B_SCENE_PATH := "res://scenes/stage4b_surface.tscn"
+const MAIN_SCENE_PATH := "res://scenes/stage5_galaxy.tscn"
 const LEGACY_SCENE_PATHS := [
 	"res://scenes/stage1_station.tscn",
 	"res://scenes/stage2_flight.tscn",
 	"res://scenes/stage3_systems.tscn",
 	"res://scenes/stage4a_system.tscn",
+	"res://scenes/stage4b_surface.tscn",
 ]
 const MODULE_NODE_PATHS := {
 	"reactor_core": "ShuttleHull/Room_EngineeringBay/ReactorCore",
@@ -51,6 +54,11 @@ const PHASE_SRV_RETURN := 38
 const PHASE_REBOARD := 39
 const PHASE_LAUNCH := 40
 const PHASE_DONE := 17
+const PHASE_STAGE_CHECKS := 50
+const STAGE_CHECKS := [
+	["stage5", "res://tests/scene_checks/stage5_check.gd"],
+]
+const MAX_TICKS := 40000
 const SIM_STEPS_PER_TICK := 8
 const TramKinematicsScript := preload("res://src/core/physics/tram_kinematics.gd")
 const REQUIRED_INPUT_ACTIONS := [
@@ -98,6 +106,10 @@ const REQUIRED_INPUT_ACTIONS := [
 	"toggle_landing_gear",
 	"srv_deploy_recover",
 	"toggle_gunner_monitor",
+	# Stage 5 actions
+	"toggle_galaxy_map",
+	"galaxy_map_plot",
+	"hyperspace_jump",
 ]
 
 
@@ -179,9 +191,15 @@ var _drive_start_d: Vector3dScript = null
 var _prev_rel: Vector3dScript = null
 var _walk_mode_grids: Dictionary = {}
 var _hold_action: String = ""
+var _stage_checks_started: bool = false
+var _stage_checks_done: bool = false
+var _only: String = ""
 
 
 func _initialize() -> void:
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--only="):
+			_only = arg.trim_prefix("--only=")
 	_error_logger = _ErrorCaptureLogger.new()
 	OS.add_logger(_error_logger)
 
@@ -200,15 +218,15 @@ func _initialize() -> void:
 			if legacy_inst != null:
 				legacy_inst.free()
 
-	var packed := ResourceLoader.load(STAGE4B_SCENE_PATH) as PackedScene
+	var packed := ResourceLoader.load(MAIN_SCENE_PATH) as PackedScene
 	if packed == null:
-		_fail("Failed to load PackedScene: %s" % STAGE4B_SCENE_PATH)
+		_fail("Failed to load PackedScene: %s" % MAIN_SCENE_PATH)
 		_finish_and_quit(1)
 		return
 
 	_scene = packed.instantiate()
 	if _scene == null:
-		_fail("Failed to instantiate %s" % STAGE4B_SCENE_PATH)
+		_fail("Failed to instantiate %s" % MAIN_SCENE_PATH)
 		_finish_and_quit(1)
 		return
 
@@ -262,10 +280,13 @@ func _physics_process(delta: float) -> bool:
 			_finish_and_quit(1)
 			return true
 
-	if _total_ticks > 16000:
-		_fail("Timed out waiting for Stage 4b verification phases (phase=%d)" % _phase)
+	if _total_ticks > MAX_TICKS:
+		_fail("Timed out waiting for verification phases (phase=%d)" % _phase)
 		_finish_and_quit(1)
 		return true
+
+	if not _only.is_empty() and _phase == 0 and _phase_ticks >= 10:
+		_goto_phase(PHASE_STAGE_CHECKS)
 
 	match _phase:
 		0:
@@ -360,6 +381,8 @@ func _physics_process(delta: float) -> bool:
 			_step_check_launch()
 		PHASE_EVA_REBASE:
 			_step_check_eva_rebase()
+		PHASE_STAGE_CHECKS:
+			_step_stage_checks()
 
 	if not _failures.is_empty():
 		_finish_and_quit(1)
@@ -378,8 +401,8 @@ func _verify_project_settings() -> void:
 
 	var main_scene := String(ProjectSettings.get_setting("application/run/main_scene", ""))
 	_assert_true(
-		main_scene == STAGE4B_SCENE_PATH,
-		"Expected application/run/main_scene='%s', got '%s'" % [STAGE4B_SCENE_PATH, main_scene]
+		main_scene == MAIN_SCENE_PATH,
+		"Expected application/run/main_scene='%s', got '%s'" % [MAIN_SCENE_PATH, main_scene]
 	)
 
 	var layer7 := String(ProjectSettings.get_setting("layer_names/3d_physics/layer_7", ""))
@@ -390,7 +413,7 @@ func _verify_project_settings() -> void:
 
 
 func _verify_input_actions() -> void:
-	_assert_true(REQUIRED_INPUT_ACTIONS.size() == 39, "Expected 39 required input actions")
+	_assert_true(REQUIRED_INPUT_ACTIONS.size() == 42, "Expected 42 required input actions")
 	for action in REQUIRED_INPUT_ACTIONS:
 		_assert_true(InputMap.has_action(action), "Missing InputMap action: %s" % action)
 
@@ -1552,7 +1575,36 @@ func _step_check_eva_rebase() -> void:
 	_assert_true(absf(_player.global_position.z - 1400.0) < 1e-2, "Player position must be continuous, got %s" % str(_player.global_position))
 	_assert_true(bool(_spoke_tram.get("sync_to_physics")), "SpokeTram sync must be restored")
 	print("[PASS] Phase S8: EVA floating-origin re-centering out and back verified")
-	_phase = PHASE_DONE
+	_goto_phase(PHASE_STAGE_CHECKS)
+
+
+# --- Stage 5+ coroutine checks -------------------------------------------------------------------
+
+
+func has_failed() -> bool:
+	return _quitting or not _failures.is_empty() or (
+		_error_logger != null and not _error_logger.errors.is_empty()
+	)
+
+
+func _step_stage_checks() -> void:
+	if not _stage_checks_started:
+		_stage_checks_started = true
+		_run_stage_checks()
+	if _stage_checks_done:
+		_phase = PHASE_DONE
+
+
+func _run_stage_checks() -> void:
+	for entry in STAGE_CHECKS:
+		if not _only.is_empty() and _only != entry[0]:
+			continue
+		var checker: RefCounted = load(entry[1]).new()
+		checker.call("bind", self, _scene)
+		await checker.call("run")
+		if has_failed():
+			return
+	_stage_checks_done = true
 
 
 # --- Stage 4b phases -----------------------------------------------------------------------------
@@ -2329,7 +2381,7 @@ func _finish_and_quit(code: int) -> void:
 			printerr("[FAIL] %s" % msg)
 		code = 1
 	else:
-		print("[PASS] Stage 4b scene verification passed with 0 errors.")
+		print("[PASS] Scene verification passed with 0 errors.")
 
 	if _scene != null and is_instance_valid(_scene):
 		_scene.free()

@@ -91,6 +91,8 @@ func is_near_moon() -> bool:
 func get_moon_relative_d() -> Vector3dScript:
 	if instance_frame.anchor_body_id == MOON:
 		return instance_frame.get_anchor_relative_origin(star_system).add(flight_model.position_d)
+	if not star_system.has_body(MOON):
+		return _no_station_origin_d
 	return get_ship_system_position_d().sub(star_system.get_position(MOON))
 
 
@@ -476,7 +478,7 @@ func _update_hatch_interlock() -> void:
 
 func _update_sky() -> void:
 	super()
-	if terrain_view == null:
+	if terrain_view == null or not star_system.has_body(MOON):
 		return
 	var cam: Camera3D = get_viewport().get_camera_3d() if is_inside_tree() else null
 	var cam_world := cam.global_position if cam != null else world_offset

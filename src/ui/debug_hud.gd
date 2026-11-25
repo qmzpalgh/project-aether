@@ -20,6 +20,7 @@ var _nav_label: Label = null
 var _supercruise_label: Label = null
 var _surface_label: Label = null
 var _srv_label: Label = null
+var _extra_label: Label = null
 var _prompt_label: Label = null
 var _crosshair: ColorRect = null
 
@@ -73,6 +74,7 @@ func update_snapshot(snapshot: DebugHudSnapshotScript) -> void:
 	_set_optional_row(_supercruise_label, snapshot.supercruise_text)
 	_set_optional_row(_surface_label, snapshot.surface_text)
 	_set_optional_row(_srv_label, snapshot.srv_text)
+	_set_optional_row(_extra_label, "\n".join(snapshot.extra_rows))
 
 	_overlay_text = snapshot.format_full_overlay()
 
@@ -148,6 +150,12 @@ func get_surface_text() -> String:
 func get_srv_text() -> String:
 	_ensure_ui()
 	return _srv_label.text
+
+
+## Returns the Stage 5+ extension rows.
+func get_extra_text() -> String:
+	_ensure_ui()
+	return _extra_label.text
 
 
 ## Displays or clears the bottom-center [F] interaction prompt.
@@ -262,6 +270,10 @@ func _ensure_ui() -> void:
 	_srv_label.add_theme_color_override("font_color", Color(0.62, 1.0, 0.7))
 	_srv_label.visible = false
 
+	_extra_label = _create_row_label("ExtraLabel", "")
+	_extra_label.add_theme_color_override("font_color", Color(0.86, 0.78, 1.0))
+	_extra_label.visible = false
+
 	vbox.add_child(_grid_label)
 	vbox.add_child(_gravity_label)
 	vbox.add_child(_velocity_label)
@@ -277,6 +289,7 @@ func _ensure_ui() -> void:
 	vbox.add_child(_supercruise_label)
 	vbox.add_child(_surface_label)
 	vbox.add_child(_srv_label)
+	vbox.add_child(_extra_label)
 
 	_prompt_label = Label.new()
 	_prompt_label.name = "InteractionPrompt"

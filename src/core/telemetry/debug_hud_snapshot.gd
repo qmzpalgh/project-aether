@@ -20,6 +20,8 @@ var nav_text: String = ""
 var supercruise_text: String = ""
 var surface_text: String = ""
 var srv_text: String = ""
+## Additional Stage 5+ rows, in display order.
+var extra_rows: PackedStringArray = PackedStringArray()
 ## Positive while cruising; 64-bit because cruise speeds exceed Vector3 display precision.
 var cruise_speed_mps: float = 0.0
 
@@ -73,6 +75,8 @@ func format_full_overlay() -> String:
 	]:
 		if not extra.is_empty():
 			lines.append(extra)
+	for row in extra_rows:
+		lines.append(row)
 	return "\n".join(lines)
 
 

@@ -68,6 +68,29 @@ func setup(p_terrain: PlanetTerrainScript) -> void:
 
 
 func _exit_tree() -> void:
+	_flush_jobs()
+
+
+## Replaces the body being drawn. Null hides the view.
+func set_terrain(p_terrain: PlanetTerrainScript) -> void:
+	_flush_jobs()
+	for root in _roots:
+		_discard_children(root)
+		if root.mesh != null:
+			root.mesh.queue_free()
+			root.mesh = null
+	_roots.clear()
+	active = false
+	visible = false
+	terrain = p_terrain
+	if terrain == null:
+		return
+	_anchor_d = Vector3dScript.zero()
+	for face in range(6):
+		_roots.append(_make_chunk(face, 0, 0, 0))
+
+
+func _flush_jobs() -> void:
 	for id in _tasks.keys():
 		WorkerThreadPool.wait_for_task_completion(id)
 	_tasks.clear()

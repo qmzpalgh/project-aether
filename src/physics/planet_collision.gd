@@ -29,6 +29,11 @@ func set_site(p_site: Vector3dScript, p_basis: Basis) -> void:
 	clear()
 
 
+func set_terrain(p_terrain: PlanetTerrainScript) -> void:
+	clear()
+	terrain = p_terrain
+
+
 func clear() -> void:
 	for key in _tiles:
 		_tiles[key].queue_free()

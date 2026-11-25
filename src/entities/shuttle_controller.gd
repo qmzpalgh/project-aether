@@ -104,6 +104,8 @@ var world_rebase_count: int = 0
 var max_frame_change_error_m: float = 0.0
 
 var _system_grid: PhysicsGridNodeScript = null
+## Keeps the StationGrid parked in systems that have no station.
+var _no_station_origin_d: Vector3dScript = Vector3dScript.new(0.0, -1.0e13, 0.0)
 var _nav_mfd_label: Label3D = null
 var _station_parked: bool = false
 var _nav_eta_s: float = INF
@@ -1092,7 +1094,7 @@ func toggle_supercruise() -> bool:
 
 
 func cycle_nav_target() -> String:
-	nav_target_id = StarSystemModelScript.get_next_nav_target(nav_target_id)
+	nav_target_id = star_system.get_next_target(nav_target_id)
 	_eta_refresh_s = 0.0
 	_update_nav_eta(0.0)
 	_refresh_telemetry_and_hud()
@@ -1325,6 +1327,9 @@ func _record_frame_change(before: Vector3dScript) -> void:
 
 
 func _sync_station_origin() -> void:
+	if not star_system.has_body(StarSystemModelScript.STATION):
+		station_origin_d = _no_station_origin_d
+		return
 	station_origin_d = instance_frame.body_to_local(star_system, StarSystemModelScript.STATION)
 
 

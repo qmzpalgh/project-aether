@@ -7,6 +7,10 @@ const KeplerOrbitScript := preload("res://src/core/astro/kepler_orbit.gd")
 var body_id: String = ""
 var display_name: String = ""
 var parent_id: String = ""
+## "star", "station", "rocky", "ice", "gas_giant", "moon", or "site"; "" for hand-authored bodies.
+var kind: String = ""
+## Display color; transparent means the view's built-in default for the body id.
+var color: Color = Color(0.0, 0.0, 0.0, 0.0)
 var gm: float = 0.0
 var radius_m: float = 0.0
 var soi_radius_m: float = INF

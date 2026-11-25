@@ -123,6 +123,17 @@ func step(
 	_update_presentation()
 
 
+## Rebinds the stowed SRV to another landable body.
+func set_body(p_terrain: PlanetTerrainScript, p_gm: float) -> void:
+	_terrain = p_terrain
+	model.terrain = p_terrain
+	model.gm = p_gm
+	for node in _impact_nodes:
+		node.queue_free()
+	_impact_nodes.clear()
+	_impact_points.clear()
+
+
 func is_vanity_active() -> bool:
 	return vanity_camera.is_vanity_active()
 
