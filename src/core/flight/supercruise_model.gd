@@ -6,8 +6,8 @@ const Vector3dScript := preload("res://src/core/math/vector3d.gd")
 const CelestialBodyScript := preload("res://src/core/astro/celestial_body.gd")
 const StarSystemModelScript := preload("res://src/core/astro/star_system_model.gd")
 
-enum State { NORMAL, CHARGING, SUPERCRUISE, COOLDOWN, DROP_GLIDE }
-enum StepEvent { NONE, ENGAGED, CHARGE_ABORTED, DROP_MANUAL, DROP_ARRIVAL, DROP_EMERGENCY }
+enum State { NORMAL, CHARGING, SUPERCRUISE, COOLDOWN, DROP_GLIDE, SURFACE_GLIDE }
+enum StepEvent { NONE, ENGAGED, CHARGE_ABORTED, DROP_MANUAL, DROP_ARRIVAL, DROP_EMERGENCY, SURFACE_GLIDE }
 
 const C := StarSystemModelScript.LIGHT_SPEED_MPS
 const V_MIN_MPS := 2500.0
@@ -52,6 +52,8 @@ var soi_body_id: String = ""
 var rel_pos_d: Vector3dScript = null
 var charge_s: float = 0.0
 var last_message: String = ""
+## Landable body whose exclusion boundary starts a surface glide instead of a drop; "" disables it.
+var surface_glide_body_id: String = ""
 var last_drop_event: int = StepEvent.NONE
 
 var _cooldown_s: float = 0.0
@@ -73,15 +75,49 @@ func is_cruising() -> bool:
 
 
 func is_hatch_locked() -> bool:
-	return state == State.CHARGING or state == State.SUPERCRUISE or state == State.DROP_GLIDE
+	return (
+		state == State.CHARGING
+		or state == State.SUPERCRUISE
+		or state == State.DROP_GLIDE
+		or state == State.SURFACE_GLIDE
+	)
 
 
 func is_gliding() -> bool:
 	return state == State.DROP_GLIDE
 
 
+func is_surface_gliding() -> bool:
+	return state == State.SURFACE_GLIDE
+
+
 func get_state_name() -> String:
-	return ["NORMAL SPACE", "FSD CHARGING", "SUPERCRUISE", "FSD COOLDOWN", "STATION APPROACH"][state]
+	return [
+		"NORMAL SPACE",
+		"FSD CHARGING",
+		"SUPERCRUISE",
+		"FSD COOLDOWN",
+		"STATION APPROACH",
+		"SURFACE GLIDE",
+	][state]
+
+
+## Leaves the surface glide for normal space.
+func end_surface_glide() -> void:
+	if state == State.SURFACE_GLIDE:
+		state = State.COOLDOWN
+		_cooldown_s = COOLDOWN_TIME_S
+		speed_mps = 0.0
+		last_message = ""
+
+
+## Pulls back up out of the surface glide into Supercruise.
+func abort_surface_glide(system: StarSystemModelScript) -> void:
+	if state == State.SURFACE_GLIDE:
+		state = State.SUPERCRUISE
+		speed_mps = V_MIN_MPS
+		last_message = "GLIDE ABORTED"
+		_refresh_cap(system)
 
 
 func get_heat_w() -> float:
@@ -454,6 +490,12 @@ func _finish_drop(event: int, system: StarSystemModelScript) -> int:
 		_drop_requested = false
 		last_message = ""
 		return event
+	if event == StepEvent.DROP_ARRIVAL and soi_body_id == surface_glide_body_id:
+		last_drop_event = StepEvent.SURFACE_GLIDE
+		state = State.SURFACE_GLIDE
+		well_braking = false
+		last_message = ""
+		return StepEvent.SURFACE_GLIDE
 	state = State.COOLDOWN
 	_cooldown_s = COOLDOWN_TIME_S * (2.0 if event == StepEvent.DROP_EMERGENCY else 1.0)
 	speed_mps = 0.0

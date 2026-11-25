@@ -16,6 +16,10 @@ var rail: KeplerOrbitScript = null
 var offset_d: Vector3dScript = null
 var rebase_count: int = 0
 
+var _residual_v: Vector3dScript = null
+var _match_s: float = 0.0
+var _match_duration_s: float = 0.0
+
 
 func _init() -> void:
 	offset_d = Vector3dScript.zero()
@@ -25,7 +29,39 @@ func _init() -> void:
 func anchor_to_body(body_id: String, rel_pos: Vector3dScript) -> void:
 	anchor_body_id = body_id
 	rail = null
+	_residual_v = null
 	offset_d = rel_pos.duplicate()
+
+
+## Leaves the orbit rail for a body-fixed frame; the orbital velocity bleeds off over `duration_s`.
+func begin_surface_match(system: StarSystemModelScript, duration_s: float) -> void:
+	if rail == null:
+		return
+	offset_d = get_anchor_relative_origin(system)
+	_residual_v = rail.get_velocity(system.time_s)
+	rail = null
+	_match_s = 0.0
+	_match_duration_s = maxf(duration_s, 1e-3)
+
+
+## Advances the surface velocity match; position-continuous.
+func step_surface_match(dt: float) -> void:
+	if _residual_v == null or dt <= 0.0:
+		return
+	offset_d = offset_d.add(_residual_v.mul_scalar((1.0 - get_surface_match_fraction()) * dt))
+	_match_s += dt
+	if _match_s >= _match_duration_s:
+		_residual_v = null
+
+
+## 0 = still at orbital velocity (free fall), 1 = fixed to the body (full weight). 0 on a rail.
+func get_surface_match_fraction() -> float:
+	if rail != null:
+		return 0.0
+	if _residual_v == null:
+		return 1.0
+	var t := clampf(_match_s / _match_duration_s, 0.0, 1.0)
+	return t * t * (3.0 - 2.0 * t)
 
 
 ## Follows a circular free-fall orbit through `rel_pos` about the body.
@@ -36,6 +72,7 @@ func anchor_to_parking_orbit(
 	heading: Vector3dScript
 ) -> void:
 	anchor_body_id = body_id
+	_residual_v = null
 	rail = KeplerOrbitScript.circular_through(
 		rel_pos, heading, system.get_body(body_id).gm, system.time_s
 	)
@@ -55,6 +92,8 @@ func get_origin_d(system: StarSystemModelScript) -> Vector3dScript:
 
 func get_origin_velocity_d(system: StarSystemModelScript) -> Vector3dScript:
 	var v := system.get_velocity(anchor_body_id)
+	if _residual_v != null:
+		v = v.add(_residual_v.mul_scalar(1.0 - get_surface_match_fraction()))
 	return v if rail == null else v.add(rail.get_velocity(system.time_s))
 
 

@@ -79,6 +79,9 @@ var rotational_correction_active: bool = false
 ## Stage 3 power scaling (ENG pips x reactor capacity); 1.0 reproduces Stage 2 exactly.
 var thrust_multiplier: float = 1.0
 
+## Gravity acting on the ship in the local frame; FA ON feeds it forward so the ship hovers.
+var external_accel_sys: Vector3 = Vector3.ZERO
+
 var last_linear_accel_body: Vector3 = Vector3.ZERO
 var last_thrust_utilization_body: Vector3 = Vector3.ZERO
 
@@ -234,7 +237,7 @@ func step(
 			cmd_lin.z * z_cap
 		) * thrust_multiplier
 		var vel_error_body := (v_ref_body + target_rel_vel_body) - vel_body
-		var desired_accel_body := vel_error_body * FA_LINEAR_GAIN + a_cent_ff_body
+		var desired_accel_body := vel_error_body * FA_LINEAR_GAIN + a_cent_ff_body - inv_b * external_accel_sys
 		var pos_bounds := get_max_linear_accel_body(Vector3(1.0, 1.0, 1.0))
 		var neg_bounds := get_max_linear_accel_body(Vector3(-1.0, -1.0, -1.0))
 		accel_body = Vector3(
@@ -282,7 +285,7 @@ func step(
 		var gyro := angular_velocity_body.cross(i_omega)
 		alpha_body = (torque_body - gyro) / INERTIA_TENSOR_DIAG
 
-	var accel_sys := b * accel_body
+	var accel_sys := b * accel_body + external_accel_sys
 	linear_velocity_sys += accel_sys * dt
 	var speed := linear_velocity_sys.length()
 	if speed > HARD_SPEED_LIMIT_MPS:
@@ -310,6 +313,8 @@ func step_attitude(angular_cmd_body: Vector3, dt: float) -> void:
 	var saved_pos := position_d
 	var saved_vel := linear_velocity_sys
 	var saved_fa := flight_assist_enabled
+	var saved_external := external_accel_sys
+	external_accel_sys = Vector3.ZERO
 	var control := FlightControlInput.new()
 	control.angular_cmd_body = angular_cmd_body
 	flight_assist_enabled = true
@@ -318,6 +323,7 @@ func step_attitude(angular_cmd_body: Vector3, dt: float) -> void:
 	position_d = saved_pos
 	linear_velocity_sys = saved_vel
 	flight_assist_enabled = saved_fa
+	external_accel_sys = saved_external
 
 
 func apply_collision_impulse(

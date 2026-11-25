@@ -91,6 +91,16 @@ static func create_shuttle_presets() -> Array:
 	]
 
 
+static func create_srv_presets() -> Array:
+	return [
+		HullCameraPreset.new("chase", "SRV Chase", Vector3(0.0, 2.6, 7.0), Vector3(0.0, 0.4, -2.0)),
+		HullCameraPreset.new(
+			"wheel_well", "SRV Wheel Well", Vector3(-2.3, 0.1, 1.9), Vector3(-0.9, -0.2, -2.5)
+		),
+		HullCameraPreset.new("front_three_quarter", "SRV Front", Vector3(3.6, 1.2, -4.6), Vector3.ZERO),
+	]
+
+
 func _init(p_presets: Array = [], p_lockout: CombatLockoutScript = null) -> void:
 	presets = p_presets.duplicate() if not p_presets.is_empty() else create_shuttle_presets()
 	combat_lockout = p_lockout if p_lockout != null else CombatLockoutScript.new()

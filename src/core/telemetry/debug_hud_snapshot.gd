@@ -18,6 +18,8 @@ var thermal_warning_text: String = ""
 var system_frame_text: String = ""
 var nav_text: String = ""
 var supercruise_text: String = ""
+var surface_text: String = ""
+var srv_text: String = ""
 ## Positive while cruising; 64-bit because cruise speeds exceed Vector3 display precision.
 var cruise_speed_mps: float = 0.0
 
@@ -66,6 +68,8 @@ func format_full_overlay() -> String:
 		system_frame_text,
 		nav_text,
 		supercruise_text,
+		surface_text,
+		srv_text,
 	]:
 		if not extra.is_empty():
 			lines.append(extra)

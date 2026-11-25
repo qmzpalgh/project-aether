@@ -11,6 +11,9 @@ const RotatingFrameScript := preload("res://src/core/physics/rotating_frame.gd")
 const GRID_SYSTEM_FRAME := "SystemFrame"
 const GRID_STATION := "StationGrid"
 const GRID_SHUTTLE := "ShuttleGrid"
+const GRID_PLANET := "PlanetGrid"
+const GRID_SRV := "SRVGrid"
+const STANDARD_GRAVITY := RotatingFrameScript.STANDARD_GRAVITY
 
 var grid_id: String = ""
 var parent_grid: PhysicsGridFrame = null
@@ -23,6 +26,9 @@ var is_locked_to_parent: bool = false
 var bounds_center: Vector3 = Vector3.ZERO
 var bounds_extents: Vector3 = Vector3.ZERO
 var priority: int = 0
+## Planetary mass acting in this grid: GM (0 = none) and the body centre in grid-local coordinates.
+var planet_gm: float = 0.0
+var planet_center_local: Vector3 = Vector3.ZERO
 
 
 func _init(p_grid_id: String = "", p_parent: PhysicsGridFrame = null) -> void:
@@ -61,9 +67,33 @@ func is_point_inside_bounds(local_pos: Vector3, margin: float = 0.0) -> bool:
 
 
 func compute_gravity_acceleration(local_pos: Vector3) -> Vector3:
-	if rotating_frame == null:
+	var accel := compute_planet_acceleration(local_pos)
+	if rotating_frame != null:
+		accel += rotating_frame.compute_centrifugal_acceleration(local_pos)
+	return accel
+
+
+## Newtonian planetary gravity at a grid-local point.
+func compute_planet_acceleration(local_pos: Vector3) -> Vector3:
+	if planet_gm <= 0.0:
 		return Vector3.ZERO
-	return rotating_frame.compute_centrifugal_acceleration(local_pos)
+	var to_center := planet_center_local - local_pos
+	var r := to_center.length()
+	return to_center / r * (planet_gm / (r * r)) if r > 1.0 else Vector3.ZERO
+
+
+## Total gravity (centrifugal + planetary) in g.
+func compute_gravity_in_g(local_pos: Vector3) -> Vector3:
+	var g := compute_planet_acceleration(local_pos) / STANDARD_GRAVITY
+	if rotating_frame != null:
+		g += rotating_frame.compute_gravity_in_g(local_pos)
+	return g
+
+
+func compute_local_up(local_pos: Vector3, fallback: Vector3 = Vector3.UP) -> Vector3:
+	if planet_gm > 0.0:
+		return -compute_planet_acceleration(local_pos).normalized()
+	return rotating_frame.compute_local_up(local_pos, fallback)
 
 
 func compute_coriolis_acceleration(local_vel: Vector3) -> Vector3:

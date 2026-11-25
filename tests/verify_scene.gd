@@ -1,5 +1,6 @@
 extends SceneTree
-## Headless Stage 4a scene verification: 64-bit star system, floating-origin rebasing, and a full Supercruise
+## Headless Stage 4b scene verification: orbit -> glide -> touchdown -> walk -> SRV -> launch on the landable moon,
+## on top of the Stage 4a regression: 64-bit star system, floating-origin rebasing, and a full Supercruise
 ## round trip (station -> gas giant -> moon -> station), on top of the Stage 3 regression: power pips, Silent Running / auto-vent thermal loop,
 ## module faults + hazard shocks, mid-flight seat exit under FA OFF / FA ON, Arc Welder repair, and HUD,
 ## followed by the full Stage 2 flight / vanity / re-dock / tram regression on the Stage 4a scene.
@@ -7,11 +8,12 @@ extends SceneTree
 ## Usage:
 ##   godot --headless --path . -s res://tests/verify_scene.gd
 
-const STAGE4A_SCENE_PATH := "res://scenes/stage4a_system.tscn"
+const STAGE4B_SCENE_PATH := "res://scenes/stage4b_surface.tscn"
 const LEGACY_SCENE_PATHS := [
 	"res://scenes/stage1_station.tscn",
 	"res://scenes/stage2_flight.tscn",
 	"res://scenes/stage3_systems.tscn",
+	"res://scenes/stage4a_system.tscn",
 ]
 const MODULE_NODE_PATHS := {
 	"reactor_core": "ShuttleHull/Room_EngineeringBay/ReactorCore",
@@ -37,6 +39,17 @@ const PHASE_LEAVE_MOON := 25
 const PHASE_TO_STATION := 26
 const PHASE_APPROACH := 27
 const PHASE_EVA_REBASE := 28
+const PHASE_DESCEND := 30
+const PHASE_GLIDE := 31
+const PHASE_LAND := 32
+const PHASE_TOUCHDOWN := 33
+const PHASE_WALK_OUT := 34
+const PHASE_SRV_BOARD := 35
+const PHASE_SRV_DRIVE := 36
+const PHASE_SRV_REBASE := 37
+const PHASE_SRV_RETURN := 38
+const PHASE_REBOARD := 39
+const PHASE_LAUNCH := 40
 const PHASE_DONE := 17
 const SIM_STEPS_PER_TICK := 8
 const TramKinematicsScript := preload("res://src/core/physics/tram_kinematics.gd")
@@ -81,6 +94,10 @@ const REQUIRED_INPUT_ACTIONS := [
 	"cycle_nav_target",
 	"cruise_throttle_up",
 	"cruise_throttle_down",
+	# Stage 4b actions
+	"toggle_landing_gear",
+	"srv_deploy_recover",
+	"toggle_gunner_monitor",
 ]
 
 
@@ -154,6 +171,14 @@ var _saw_well_braking: bool = false
 var _orbit_ref_local: Vector3 = Vector3.ZERO
 var _max_orbit_drift: float = 0.0
 var _rebases_before: int = 0
+var _site_d: Vector3dScript = null
+var _max_blend: float = 0.0
+var _saw_orbital_cruise: bool = false
+var _max_interior_accel: float = 0.0
+var _drive_start_d: Vector3dScript = null
+var _prev_rel: Vector3dScript = null
+var _walk_mode_grids: Dictionary = {}
+var _hold_action: String = ""
 
 
 func _initialize() -> void:
@@ -175,15 +200,15 @@ func _initialize() -> void:
 			if legacy_inst != null:
 				legacy_inst.free()
 
-	var packed := ResourceLoader.load(STAGE4A_SCENE_PATH) as PackedScene
+	var packed := ResourceLoader.load(STAGE4B_SCENE_PATH) as PackedScene
 	if packed == null:
-		_fail("Failed to load PackedScene: %s" % STAGE4A_SCENE_PATH)
+		_fail("Failed to load PackedScene: %s" % STAGE4B_SCENE_PATH)
 		_finish_and_quit(1)
 		return
 
 	_scene = packed.instantiate()
 	if _scene == null:
-		_fail("Failed to instantiate %s" % STAGE4A_SCENE_PATH)
+		_fail("Failed to instantiate %s" % STAGE4B_SCENE_PATH)
 		_finish_and_quit(1)
 		return
 
@@ -237,8 +262,8 @@ func _physics_process(delta: float) -> bool:
 			_finish_and_quit(1)
 			return true
 
-	if _total_ticks > 9000:
-		_fail("Timed out waiting for Stage 4a verification phases (phase=%d)" % _phase)
+	if _total_ticks > 16000:
+		_fail("Timed out waiting for Stage 4b verification phases (phase=%d)" % _phase)
 		_finish_and_quit(1)
 		return true
 
@@ -311,6 +336,28 @@ func _physics_process(delta: float) -> bool:
 			_step_check_cruise_to_station()
 		PHASE_APPROACH:
 			_step_check_station_approach()
+		PHASE_DESCEND:
+			_step_check_descend()
+		PHASE_GLIDE:
+			_step_check_glide()
+		PHASE_LAND:
+			_step_check_land()
+		PHASE_TOUCHDOWN:
+			_step_check_touchdown()
+		PHASE_WALK_OUT:
+			_step_check_walk_out()
+		PHASE_SRV_BOARD:
+			_step_check_srv_board()
+		PHASE_SRV_DRIVE:
+			_step_check_srv_drive()
+		PHASE_SRV_REBASE:
+			_step_check_srv_rebase()
+		PHASE_SRV_RETURN:
+			_step_check_srv_return()
+		PHASE_REBOARD:
+			_step_check_reboard()
+		PHASE_LAUNCH:
+			_step_check_launch()
 		PHASE_EVA_REBASE:
 			_step_check_eva_rebase()
 
@@ -331,8 +378,8 @@ func _verify_project_settings() -> void:
 
 	var main_scene := String(ProjectSettings.get_setting("application/run/main_scene", ""))
 	_assert_true(
-		main_scene == STAGE4A_SCENE_PATH,
-		"Expected application/run/main_scene='%s', got '%s'" % [STAGE4A_SCENE_PATH, main_scene]
+		main_scene == STAGE4B_SCENE_PATH,
+		"Expected application/run/main_scene='%s', got '%s'" % [STAGE4B_SCENE_PATH, main_scene]
 	)
 
 	var layer7 := String(ProjectSettings.get_setting("layer_names/3d_physics/layer_7", ""))
@@ -343,7 +390,7 @@ func _verify_project_settings() -> void:
 
 
 func _verify_input_actions() -> void:
-	_assert_true(REQUIRED_INPUT_ACTIONS.size() == 36, "Expected 36 required input actions")
+	_assert_true(REQUIRED_INPUT_ACTIONS.size() == 39, "Expected 39 required input actions")
 	for action in REQUIRED_INPUT_ACTIONS:
 		_assert_true(InputMap.has_action(action), "Missing InputMap action: %s" % action)
 
@@ -1367,8 +1414,8 @@ func _step_check_orbit_walk() -> void:
 				return
 			_shuttle_ctrl.call("toggle_flight_assist")
 			print("[PASS] Phase S5b: Walked cockpit -> Engineering -> cockpit in lunar orbit")
-			_shuttle_ctrl.call("set_nav_target", "station")
-			_goto_phase(PHASE_LEAVE_MOON)
+			_shuttle_ctrl.call("set_nav_target", "moon")
+			_goto_phase(PHASE_DESCEND)
 
 
 func _step_check_leave_moon() -> void:
@@ -1478,6 +1525,7 @@ func _step_check_eva_rebase() -> void:
 	var station := _station_grid as Node3D
 	if _subphase == 0:
 		_assert_true((_shuttle_ctrl.get("world_offset") as Vector3) == Vector3.ZERO, "World origin must be centered")
+		_rebases_before = int(_shuttle_ctrl.get("world_rebase_count"))
 		_player.call("teleport_for_test_in_grid", "SystemFrame", Vector3(0.0, 0.0, 2100.0), Vector3(0.0, 0.0, 3.0), true)
 		_subphase = 1
 		_phase_ticks = 0
@@ -1485,7 +1533,7 @@ func _step_check_eva_rebase() -> void:
 	if _subphase == 1:
 		if _phase_ticks < 4:
 			return
-		_assert_true(int(_shuttle_ctrl.get("world_rebase_count")) == 1, "EVA past 2000 m must re-center World3D exactly once")
+		_assert_true(int(_shuttle_ctrl.get("world_rebase_count")) == _rebases_before + 1, "EVA past 2000 m must re-center World3D exactly once")
 		_assert_true(_player.global_position.length() < 5.0, "Player must be near the World3D origin, got %s" % str(_player.global_position))
 		# Only the EVA suit's own damping may change the velocity; the re-center itself must not.
 		var damped := 3.0 * exp(-PlayerLocomotionModelScript.EVA_DAMPING_RATE * _last_delta * _phase_ticks)
@@ -1507,6 +1555,580 @@ func _step_check_eva_rebase() -> void:
 	_phase = PHASE_DONE
 
 
+# --- Stage 4b phases -----------------------------------------------------------------------------
+
+
+func _srv() -> Node:
+	return _scene.get_node("SrvController")
+
+
+func _moon_rel() -> Vector3dScript:
+	return _shuttle_ctrl.call("get_moon_relative_d") as Vector3dScript
+
+
+func _fm() -> RefCounted:
+	return _shuttle_ctrl.get("flight_model") as RefCounted
+
+
+func _moon_up() -> Vector3:
+	return _moon_rel().normalized().to_vector3()
+
+
+func _surface_phase() -> String:
+	return String(_shuttle_ctrl.get("surface").get_phase_name())
+
+
+func _step_sim(count: int = SIM_STEPS_PER_TICK) -> void:
+	for _i in range(count):
+		_shuttle_ctrl.call("step_simulation", _last_delta)
+
+
+func _player_g() -> float:
+	return (_player.call("get_gravity_g") as Vector3).length()
+
+
+## Angular stick command levelling the ship against the local vertical.
+func _level_cmd() -> Vector3:
+	var fm := _fm()
+	var err: Vector3 = fm.orientation.inverse() * (fm.orientation.y as Vector3).cross(_moon_up())
+	return Vector3(clampf(err.x * 3.0, -1.0, 1.0), 0.0, clampf(err.z * 3.0, -1.0, 1.0))
+
+
+func _step_check_descend() -> void:
+	if _subphase == 0:
+		for _i in range(SIM_STEPS_PER_TICK):
+			_shuttle_ctrl.call("set_test_flight_input", Vector3.ZERO, _steer(_dir_to("moon")))
+			_shuttle_ctrl.call("step_simulation", _last_delta)
+		var fwd: Vector3 = -_fm().orientation.z
+		if fwd.dot(_dir_to("moon")) > 0.99 and String(_cruise().call("get_state_name")) == "NORMAL SPACE":
+			_press("toggle_supercruise")
+			_subphase = 1
+			_phase_ticks = 0
+		elif _phase_ticks > 300:
+			_fail("Could not line up the descent")
+		return
+	if _subphase == 1:
+		if _phase_ticks > 3:
+			_step_sim()
+		if _is_cruising():
+			_shuttle_ctrl.call("set_cruise_throttle", 1.0)
+			_subphase = 2
+			_phase_ticks = 0
+		elif _phase_ticks > 120:
+			_fail("Descent cruise never engaged: %s" % _cruise().get("last_message"))
+		return
+	if not bool(_shuttle_ctrl.call("is_surface_glide")):
+		_assert_true(_is_cruising(), "Descent must stay in Supercruise until the glide")
+		# Slow near the boundary so the glide hand-over tick is observable.
+		var near := _sys().get_altitude("moon", _ship_pos()) < 60000.0
+		for _i in range(1 if near else SIM_STEPS_PER_TICK):
+			if not _is_cruising():
+				break
+			_shuttle_ctrl.call("set_test_flight_input", Vector3.ZERO, _steer(_dir_to("moon")))
+			_shuttle_ctrl.call("step_simulation", _last_delta)
+			_saw_orbital_cruise = _saw_orbital_cruise or _surface_phase() == "ORBITAL CRUISE"
+		if _phase_ticks > 1500:
+			_fail("Never reached the glide boundary")
+		return
+	_assert_true(_saw_orbital_cruise, "ORBITAL CRUISE phase must precede the glide")
+	_assert_true(_surface_phase() == "GLIDE", "Expected GLIDE, got %s" % _surface_phase())
+	_assert_true(not bool(_hatch_console().get("enabled")), "Hatch must lock during the glide")
+	_assert_true(float(_shuttle_ctrl.get("max_frame_change_error_m")) < 1e-3, "Glide entry must be position-continuous")
+	print("[PASS] Phase P1: Orbital cruise -> glide at %s" % StarSystemModelScript.format_distance(_sys().get_altitude("moon", _ship_pos())))
+	_prev_rel = _moon_rel()
+	_max_blend = 0.0
+	_goto_phase(PHASE_GLIDE)
+
+
+func _step_check_glide() -> void:
+	for _i in range(4):
+		if not bool(_shuttle_ctrl.call("is_surface_glide")):
+			break
+		var up := _moon_up()
+		var fwd: Vector3 = -_fm().orientation.z
+		var horizontal := (fwd - up * fwd.dot(up))
+		horizontal = horizontal.normalized() if horizontal.length() > 0.05 else up.cross(Vector3.RIGHT).normalized()
+		_shuttle_ctrl.call("set_test_flight_input", Vector3.ZERO, _steer((horizontal - up * 0.7).normalized()))
+		_shuttle_ctrl.call("step_simulation", _last_delta)
+		var rel := _moon_rel()
+		_assert_true(rel.distance_to(_prev_rel) < 2500.0 * _last_delta * 4.0 + 1.0, "Glide must be continuous")
+		_prev_rel = rel
+		_max_interior_accel = (_shuttle_ctrl.call("get_interior_apparent_accel_local") as Vector3).length()
+		if bool(_shuttle_ctrl.call("is_surface_glide")):
+			var blend: float = _shuttle_ctrl.get("surface").get_gravity_blend()
+			_assert_true(blend >= _max_blend - 0.02, "Gravity blend must rise through the glide")
+			_max_blend = maxf(_max_blend, blend)
+			_assert_true(_max_interior_accel < 3.0, "Glide interior must not exceed surface gravity")
+	if bool(_shuttle_ctrl.call("is_surface_glide")):
+		if _phase_ticks == 20:
+			_assert_true(String(_debug_hud.call("get_surface_text")).contains("GLIDE"), "HUD must show the glide: %s" % _debug_hud.call("get_surface_text"))
+			_assert_true(String(_debug_hud.call("get_velocity_text")).contains("km/s"), "Glide velocity must show km/s")
+		if _phase_ticks > 1500:
+			_fail("Glide never finished")
+		return
+	if _subphase == 0:
+		_subphase = 1
+		_phase_ticks = 0
+		_shuttle_ctrl.call("set_test_flight_input", Vector3.ZERO, Vector3.ZERO)
+		_assert_true(_max_blend > 0.95, "Gravity must blend to full weight, peak %.2f" % _max_blend)
+		var speed := float(_shuttle_ctrl.call("get_speed_mps"))
+		_assert_true(speed > 50.0 and speed <= 200.0, "Glide must hand over its velocity, got %.1f" % speed)
+		_assert_true(float(_shuttle_ctrl.get("max_frame_change_error_m")) < 1e-3, "Glide exit must be position-continuous")
+		return
+	if _phase_ticks < 30:
+		return
+	_assert_true(_surface_phase() == "SURFACE FLIGHT", "Expected SURFACE FLIGHT, got %s" % _surface_phase())
+	_step_sim(1300)
+	_assert_true(float(_shuttle_ctrl.call("get_speed_mps")) < 0.05, "FA ON must hover at 0.3 g, %.3f m/s" % float(_shuttle_ctrl.call("get_speed_mps")))
+	var hover_g := (_shuttle_ctrl.call("get_apparent_gravity_g_body") as Vector3).length()
+	_assert_true(absf(hover_g - 0.3) < 0.01, "Hover interior must feel 0.3 g, got %.3f" % hover_g)
+	_assert_true(_grid_manager.call("get_grid_node", "PlanetGrid") != null, "PlanetGrid must be registered in surface flight")
+	var view := _scene.get_node("PlanetTerrainView")
+	_assert_true(bool(view.call("is_ready_to_show")), "Terrain must be streaming")
+	_assert_true(not (_scene.get_node("CelestialView").call("get_proxy", "moon") as Node3D).visible, "Sphere proxy must hide behind real terrain")
+	print("[PASS] Phase P2: Glide handed over to surface flight; hovering at %.3f g" % hover_g)
+	_goto_phase(PHASE_LAND)
+
+
+## Flattest spot within reach of the ship.
+func _find_site() -> Vector3dScript:
+	var terrain: RefCounted = _shuttle_ctrl.get("terrain")
+	var rel := _moon_rel()
+	var up := _moon_up()
+	var a := up.cross(Vector3.RIGHT).normalized()
+	var b := up.cross(a)
+	var best: Vector3dScript = null
+	var best_score := INF
+	for i in range(-8, 9):
+		for j in range(-8, 9):
+			var p := rel.add(Vector3dScript.from_vector3(a * i * 60.0 + b * j * 60.0))
+			var score := 0.0
+			for o in [Vector3.ZERO, a * 12.0, a * -12.0, b * 12.0, b * -12.0]:
+				var s: RefCounted = terrain.sample(p.add(Vector3dScript.from_vector3(o)))
+				score = maxf(score, (s.normal as Vector3).angle_to(s.up))
+			if score < best_score:
+				best_score = score
+				best = p
+	return best.normalized().mul_scalar(float(terrain.sample(best).radius_m))
+
+
+func _step_check_land() -> void:
+	if _subphase == 0:
+		_site_d = _find_site()
+		_press("toggle_landing_gear")
+		_subphase = 1
+		_phase_ticks = 0
+		return
+	var landing: RefCounted = _shuttle_ctrl.get("landing")
+	for _i in range(SIM_STEPS_PER_TICK):
+		if bool(landing.is_grounded()):
+			break
+		var rel := _moon_rel()
+		var up := _moon_up()
+		var to_site := _site_d.to_local_vector3(rel)
+		var lateral := to_site - up * to_site.dot(up)
+		var height := -to_site.dot(up) - 6.5
+		var sink := clampf(height * 0.25, 1.0, 30.0) if lateral.length() < maxf(height * 0.5, 4.0) else 0.0
+		var v := lateral.normalized() * minf(lateral.length() * 0.25, 30.0) - up * sink
+		if height < 8.0:
+			v = v.limit_length(1.5)
+		var v_body: Vector3 = _fm().orientation.inverse() * v
+		_shuttle_ctrl.call("set_test_flight_input", Vector3(v_body.x / 35.0, v_body.y / 35.0, v_body.z / (120.0 if v_body.z < 0.0 else 45.0)), _level_cmd())
+		_shuttle_ctrl.call("step_simulation", _last_delta)
+	if not bool(landing.is_grounded()):
+		if _phase_ticks > 1500:
+			_fail("Never touched down: %s" % _shuttle_ctrl.call("get_surface_text"))
+		return
+	_shuttle_ctrl.call("set_test_flight_input", Vector3.ZERO, Vector3.ZERO)
+	_assert_true(bool(landing.is_gear_down()), "[L] must deploy the landing gear")
+	_assert_true(float(_shuttle_ctrl.get("last_impact_mps")) < 0.01, "Touchdown must settle, not bounce")
+	_goto_phase(PHASE_TOUCHDOWN)
+
+
+func _step_check_touchdown() -> void:
+	if _phase_ticks < 90:
+		return
+	if _subphase == 0:
+		_assert_true(bool(_shuttle_ctrl.call("is_landed")), "Ship must settle to LANDED")
+		_assert_true(_surface_phase() == "LANDED", "Phase must be LANDED")
+		_assert_true((_shuttle_grid as Node3D).global_transform == Transform3D.IDENTITY, "Landed ShuttleGrid must stay pinned")
+		var terrain: RefCounted = _shuttle_ctrl.get("terrain")
+		for pad in [Vector3(-2.4, -6.5, -7.5), Vector3(3.4, -6.5, 6.0)]:
+			var p := _moon_rel().add(Vector3dScript.from_vector3(_fm().orientation * pad))
+			_assert_true(absf(float(terrain.altitude(p))) < 0.6, "Gear pad must rest on terrain, %.2f m" % float(terrain.altitude(p)))
+		# Local deviation through the 2.5 AU heliocentric frame.
+		var frame_rel := _moon_rel()
+		_assert_true(frame_rel.distance_to(_ship_pos().sub(_sys().get_position("moon"))) < 1e-3, "Moon-relative position must agree with SystemFrame to 1 mm")
+		_assert_true(absf(_player_g() - 0.3) < 0.01, "Seated pilot must feel 0.3 g, got %.3f" % _player_g())
+		_assert_true(String(_debug_hud.call("get_surface_text")).contains("LANDED"), "HUD must show LANDED")
+		_assert_true(String(_debug_hud.call("get_gravity_text")).contains("0.30g"), "HUD must show 0.30g: %s" % _debug_hud.call("get_gravity_text"))
+		_assert_true(_mfd_text("CockpitSurfaceMfdLabel").contains("LANDED"), "Surface MFD must show LANDED")
+		_assert_true(_mfd_text("CockpitSysMfdLabel").contains("G: 0.30g"), "Systems MFD must show surface gravity: %s" % _mfd_text("CockpitSysMfdLabel"))
+		_assert_true(bool(_hatch_console().get("enabled")), "Hatch must unlock on the surface")
+		_assert_true((_shuttle_grid.get_node("ShuttleHull/BoardingRamp") as Node3D).visible, "Boarding ramp must deploy")
+		_assert_true(not bool(_shuttle_ctrl.call("toggle_supercruise")), "Supercruise must be refused on the surface")
+		_press("toggle_landing_gear")
+		_assert_true(bool(_player.call("exit_pilot_seat")), "exit_pilot_seat() failed on the surface")
+		print("[PASS] Phase P3: Landed on the moon; gear on terrain, 0.3 g on ShuttleGrid")
+		_subphase = 1
+		_phase_ticks = 0
+		return
+	_assert_true(String(_player.call("get_locomotion_mode_name")) == "WALK", "Interior must be walkable at 0.3 g")
+	_assert_true(_player.is_on_floor(), "Player must stand on the deck")
+	_assert_true(absf(_player_g() - 0.3) < 0.01, "Standing player must feel 0.3 g, got %.3f" % _player_g())
+	_assert_true(bool(_shuttle_ctrl.get("landing").is_gear_down()), "Gear must refuse to retract on the surface")
+	_goto_phase(PHASE_WALK_OUT)
+
+
+func _hold(action: String) -> void:
+	if not _hold_action.is_empty():
+		Input.action_release(_hold_action)
+	_hold_action = action
+	if not action.is_empty():
+		Input.action_press(action)
+
+
+func _face_ship_dir(dir: Vector3) -> void:
+	_player.global_basis = Basis.looking_at(dir, Vector3.UP)
+
+
+func _step_check_walk_out() -> void:
+	var grid := _shuttle_grid as Node3D
+	match _subphase:
+		0:
+			# Around the reactor through the starboard aisle.
+			var z := grid.to_local(_player.global_position).z
+			if _phase_ticks > 900:
+				_fail("Never reached the airlock, at %s" % str(grid.to_local(_player.global_position)))
+			elif _drive_player_to_z(8.75, 1.4 if z > 1.9 and z < 6.0 else 0.0):
+				_assert_true(String(_player.call("get_active_grid_id")) == "ShuttleGrid", "Airlock is in ShuttleGrid")
+				_hatch_console().call("trigger", _player)
+				_face_ship_dir(Vector3.BACK)
+				_walk_mode_grids.clear()
+				_hold("move_forward")
+				_subphase = 1
+				_phase_ticks = 0
+		1:
+			var id := String(_player.call("get_active_grid_id"))
+			_walk_mode_grids[id] = true
+			_assert_true(absf(_player_g() - 0.3) < 0.015, "Gravity must stay 0.3 g across the hatch, %.3f in %s" % [_player_g(), id])
+			var local := grid.to_local(_player.global_position)
+			if local.z < 23.0:
+				if _phase_ticks > 600:
+					_hold("")
+					_fail("Never walked down the ramp, at %s" % str(local))
+				return
+			_hold("")
+			_subphase = 2
+			_phase_ticks = 0
+		2:
+			if _phase_ticks < 60:
+				return
+			_assert_true(_walk_mode_grids.has("ShuttleGrid") and _walk_mode_grids.has("PlanetGrid"), "Must hand off ShuttleGrid -> PlanetGrid: %s" % str(_walk_mode_grids.keys()))
+			_assert_true(String(_debug_hud.call("get_grid_text")) == "Grid ID: PlanetGrid", "HUD must show PlanetGrid: %s" % _debug_hud.call("get_grid_text"))
+			_assert_true(String(_debug_hud.call("get_gravity_text")).contains("0.30g"), "HUD must show 0.30g outside")
+			_assert_true(String(_debug_hud.call("get_heat_text")) == "Ship Heat: N/A", "Ship heat is N/A on foot outside")
+			_assert_true(_player.is_on_floor(), "Player must stand on terrain collision")
+			_assert_true(String(_player.call("get_locomotion_mode_name")) == "WALK", "Must walk on the moon")
+			var feet: Vector3dScript = _shuttle_ctrl.call("world_to_moon_d", _player.global_position - _player.up_direction * 0.875)
+			var alt := float(_shuttle_ctrl.get("terrain").altitude(feet))
+			_assert_true(absf(alt) < 0.25, "Feet must match the analytic surface, %.3f m" % alt)
+			_assert_true(int(_scene.get_node("PlanetGrid/PlanetCollision").call("get_tile_count")) == 9, "3x3 collision tiles expected")
+			_assert_true(_terrain_view_settled(), "Finest terrain LOD must stream in around the player")
+			_press("eva_up")
+			_subphase = 3
+			_phase_ticks = 0
+			_hold_ref_vel = _player.global_position
+			_max_orbit_drift = 0.0
+		3:
+			_max_orbit_drift = maxf(_max_orbit_drift, (_player.global_position - _hold_ref_vel).dot(_player.up_direction))
+			if _phase_ticks < 240:
+				return
+			_assert_true(_max_orbit_drift > 2.5 and _max_orbit_drift < 4.0, "0.3 g jump apex expected ~3.4 m, got %.2f" % _max_orbit_drift)
+			_assert_true(_player.is_on_floor(), "Player must land again")
+			print("[PASS] Phase P4: Walked out of the airlock onto PlanetGrid; 0.3 g jump apex %.2f m" % _max_orbit_drift)
+			_goto_phase(PHASE_SRV_BOARD)
+
+
+func _terrain_view_settled() -> bool:
+	return int(_scene.get_node("PlanetTerrainView").get("deepest_visible_level")) == 14
+
+
+func _step_check_srv_board() -> void:
+	var srv := _srv()
+	match _subphase:
+		0:
+			_assert_true(String(srv.get("deployment").get_state_name()) == "STOWED", "SRV starts stowed")
+			_shuttle_grid.get_node("ShuttleHull/Room_CargoHold/SrvLiftConsole").call("trigger", _player)
+			_assert_true(bool(srv.get("deployment").is_lift_moving()), "Console must lower the SRV: %s" % srv.get("deployment").message)
+			_subphase = 1
+			_phase_ticks = 0
+		1:
+			if _phase_ticks < 260:
+				return
+			_assert_true(bool(srv.get("deployment").is_driveable()), "SRV must be on the surface")
+			_step_sim(120)
+			_assert_true(int(srv.get("model").wheels_grounded) == 4, "SRV must rest on four wheels, %d" % srv.get("model").wheels_grounded)
+			var console := srv.get("grid").get_node("SrvBoardPort") as Node3D
+			_player.global_position = console.global_position - (srv.get("grid") as Node3D).global_basis.x * 1.2 + _player.up_direction * 0.4
+			_subphase = 2
+			_phase_ticks = 0
+		2:
+			if _phase_ticks < 30:
+				return
+			var console: Node = srv.get("grid").get_node("SrvBoardPort")
+			_assert_true(bool(console.get("enabled")), "Side console must offer boarding")
+			console.call("trigger", _player)
+			_assert_true(String(_player.call("get_seat_state_name")) == "ENTERING_SEAT", "Boarding must interpolate into the seat")
+			_subphase = 3
+			_phase_ticks = 0
+		3:
+			if String(_player.call("get_seat_state_name")) != "SEATED":
+				if _phase_ticks > 60:
+					_fail("SRV seat entry timed out")
+				return
+			if _phase_ticks < 40:
+				return
+			_assert_true(String(_debug_hud.call("get_grid_text")) == "Grid ID: SRVGrid", "HUD must show SRVGrid")
+			_assert_true(String(_debug_hud.call("get_gravity_text")).contains("0.30g"), "SRV must feel 0.30g: %s" % _debug_hud.call("get_gravity_text"))
+			_assert_true(_is_live_heat(String(_debug_hud.call("get_heat_text"))), "SRV datalink heat must be live")
+			_assert_true(String(_debug_hud.call("get_srv_text")).contains("DEPLOYED"), "HUD must show SRV state")
+			var dash := srv.get("grid").get_node("SrvDashLabel") as Label3D
+			_assert_true(dash.text.contains("SPD") and dash.text.contains("JUMP"), "Dashboard incomplete: %s" % dash.text)
+			var cam := _player.get("camera_3d") as Camera3D
+			_assert_true(cam.current, "Driver must be first-person")
+			print("[PASS] Phase P5: SRV lowered to the surface and boarded in first person")
+			_drive_start_d = srv.get("model").position_d
+			_hold("move_forward")
+			_goto_phase(PHASE_SRV_DRIVE)
+
+
+func _step_check_srv_drive() -> void:
+	var srv := _srv()
+	var model: RefCounted = srv.get("model")
+	var lockout: RefCounted = srv.get("lockout")
+	match _subphase:
+		0:
+			var alt := float(_shuttle_ctrl.get("terrain").altitude(model.position_d))
+			_assert_true(alt > 0.05 and alt < 30.0, "SRV must stay on the surface, %.2f m" % alt)
+			if model.position_d.distance_to(_drive_start_d) < 80.0:
+				if _phase_ticks > 1200:
+					_hold("")
+					_fail("SRV did not drive away: %s" % _debug_hud.call("get_srv_text"))
+				return
+			_assert_true(String(_debug_hud.call("get_velocity_text")).begins_with("Local Velocity: ") and float(srv.call("get_speed")) > 1.0, "HUD must show SRV velocity")
+			_hold("eva_up")
+			_subphase = 1
+			_phase_ticks = 0
+		1:
+			if _phase_ticks < 60:
+				return
+			_assert_true(bool(model.jump_active) and int(model.wheels_grounded) == 0, "[Space] must fire the jump thrusters")
+			_hold("eva_down")
+			_subphase = 2
+			_phase_ticks = 0
+		2:
+			if float(srv.call("get_speed")) > 0.2:
+				if _phase_ticks > 1500:
+					_hold("")
+					_fail("SRV never stopped (%.2f m/s)" % float(srv.call("get_speed")))
+				return
+			_hold("")
+			_assert_true(not bool(srv.call("try_fire")), "Turret must need the gunner monitor")
+			_press("toggle_gunner_monitor")
+			_subphase = 3
+			_phase_ticks = 0
+		3:
+			if _phase_ticks < 5:
+				return
+			_assert_true(bool(srv.get("turret").gunner_active), "[Y] must power the gunner monitor")
+			_assert_true((srv.get("grid").get_node("GunnerMonitor/GunnerReticle") as Node3D).visible, "Gunner reticle must show")
+			_assert_true(bool(_debug_hud.call("is_combat_reticle_visible")), "HUD reticle must show while armed")
+			srv.call("slew_turret", 0.3, -0.1)
+			_press("fire_primary")
+			_subphase = 4
+			_phase_ticks = 0
+		4:
+			if _phase_ticks < 5:
+				return
+			_assert_true(int(srv.get("turret").shots_fired) >= 1, "[J] must fire the turret")
+			_press("toggle_vanity_camera")
+			_subphase = 5
+			_phase_ticks = 0
+		5:
+			if _phase_ticks < 5:
+				return
+			var shots := int(srv.get("turret").shots_fired)
+			var ext := srv.get("vanity_camera").get("camera_3d") as Camera3D
+			_assert_true(ext.current and not (_player.get("camera_3d") as Camera3D).current, "SRV Vanity Camera must be current")
+			_assert_true(bool(lockout.is_vanity_lockout_active()), "SRV CombatLockout must engage")
+			_assert_true(not bool(_debug_hud.call("is_combat_reticle_visible")), "HUD reticle must hide in the SRV vanity view")
+			_assert_true(not (srv.get("grid").get_node("GunnerMonitor/GunnerReticle") as Node3D).visible, "Gunner reticle must hide")
+			_assert_true(not bool(srv.call("try_fire")) and int(srv.get("turret").shots_fired) == shots, "Vanity view must block firing")
+			_assert_true(not bool(lockout.try_acquire_target_lock("X")), "Vanity view must block target locks")
+			srv.get("vanity_camera").call("set_first_person")
+			_press("toggle_gunner_monitor")
+			_subphase = 6
+			_phase_ticks = 0
+		6:
+			if _phase_ticks < 5:
+				return
+			_assert_true((_player.get("camera_3d") as Camera3D).current, "First person must be restored")
+			print("[PASS] Phase P6: SRV drove %.0f m, jumped, fired, and locked out in the vanity view" % model.position_d.distance_to(_drive_start_d))
+			_goto_phase(PHASE_SRV_REBASE)
+
+
+## Floating-origin check: the SRV 2.5 km from the pinned ship must re-center World3D.
+func _step_check_srv_rebase() -> void:
+	var srv := _srv()
+	var model: RefCounted = srv.get("model")
+	if _subphase == 0:
+		_rebases_before = int(_shuttle_ctrl.get("world_rebase_count"))
+		_site_d = model.position_d
+		_hold_ref_basis = model.basis
+		_place_srv(_site_d.add(Vector3dScript.from_vector3(_moon_up().cross(Vector3.RIGHT).normalized() * 2500.0)))
+		_subphase = 1
+		_phase_ticks = 0
+		return
+	if _phase_ticks < 30:
+		return
+	if _subphase == 1:
+		_assert_true(int(_shuttle_ctrl.get("world_rebase_count")) == _rebases_before + 1, "SRV past 2 km must re-center World3D once")
+		_assert_true(_player.global_position.length() < 20.0, "Driver must be near the World3D origin, %s" % str(_player.global_position))
+		var moon_point: Vector3dScript = _shuttle_ctrl.call("world_to_moon_d", (srv.get("grid") as Node3D).global_position)
+		_assert_true(moon_point.distance_to(model.position_d) < 1e-3, "SRV pose must hold 1 mm at 2.5 km, %.5f" % moon_point.distance_to(model.position_d))
+		var planet := _scene.get_node("PlanetGrid") as Node3D
+		var expect: Vector3 = _shuttle_ctrl.call("moon_to_world", _shuttle_ctrl.call("get_site_d"))
+		_assert_true(planet.global_position.distance_to(expect) < 1e-2, "PlanetGrid must shift with the origin")
+		_assert_true(String(_debug_hud.call("get_grid_text")) == "Grid ID: SRVGrid", "Grid must stay SRVGrid across the re-center")
+		_place_srv(_site_d, _hold_ref_basis)
+		_subphase = 2
+		_phase_ticks = 0
+		return
+	_assert_true((_shuttle_ctrl.get("world_offset") as Vector3) == Vector3.ZERO, "World origin must restore near the ship")
+	print("[PASS] Phase P7: SRV floating-origin re-center out and back (1 mm at 2.5 km)")
+	_goto_phase(PHASE_SRV_RETURN)
+
+
+func _place_srv(p: Vector3dScript, basis: Basis = Basis.IDENTITY) -> void:
+	var model: RefCounted = _srv().get("model")
+	var up := p.normalized().to_vector3()
+	var b := basis
+	if basis == Basis.IDENTITY:
+		b = (Basis(Quaternion((model.basis as Basis).y.normalized(), up)) * (model.basis as Basis)).orthonormalized()
+	var rest: Transform3D = model.compute_rest_pose(p, b)
+	model.reset(p.add(Vector3dScript.from_vector3(rest.origin)), rest.basis)
+
+
+## Backs the SRV under the bay along the ship's axis, then raises it.
+func _step_check_srv_return() -> void:
+	var srv := _srv()
+	var model: RefCounted = srv.get("model")
+	match _subphase:
+		0:
+			var c: RefCounted = model.ControlInput.new()
+			for _i in range(2):
+				var local: Transform3D = srv.call("_get_ship_local_pose")
+				var fwd := -local.basis.z
+				# Reversing (+z in ship axes): rear must track x = 0.
+				var want_yaw := clampf(local.origin.x * 0.08, -0.5, 0.5)
+				var yaw := atan2(-fwd.x, -fwd.z)
+				c.steer = clampf((yaw + want_yaw) * -2.5, -1.0, 1.0)
+				var remaining := -1.0 - local.origin.z
+				var target_v := -clampf(remaining * 0.3, -2.0, 6.0)
+				c.throttle = clampf((target_v - float(model.get_forward_speed())) * 0.8, -1.0, 1.0)
+				c.handbrake = absf(remaining) < 0.6
+				srv.set("test_control", c)
+				_shuttle_ctrl.call("step_simulation", _last_delta)
+			if float(srv.call("get_bay_distance")) < 2.2 and float(srv.call("get_speed")) < 0.4:
+				srv.set("test_control", null)
+				_hold("")
+				_press("srv_deploy_recover")
+				_subphase = 1
+				_phase_ticks = 0
+			elif _phase_ticks > 2500:
+				_fail("SRV never returned to the bay: %s at %s" % [_debug_hud.call("get_srv_text"), str(srv.call("_get_ship_local_pose").origin)])
+		1:
+			if _phase_ticks < 4:
+				return
+			_assert_true(bool(srv.get("deployment").is_lift_moving()), "[O] must raise the SRV: %s" % srv.get("deployment").message)
+			_subphase = 2
+		2:
+			if bool(srv.get("deployment").is_lift_moving()):
+				if _phase_ticks > 300:
+					_fail("SRV lift never finished")
+				return
+			_assert_true(String(srv.get("deployment").get_state_name()) == "STOWED", "SRV must be stowed")
+			_assert_true((srv.get("grid") as Node3D).global_position.distance_to((_shuttle_grid as Node3D).to_global(Vector3(0.0, -2.82, -1.0))) < 1e-2, "SRV must sit in the bay")
+			print("[PASS] Phase P8: Drove back under the ship and recovered the SRV")
+			_press("interact")
+			_goto_phase(PHASE_REBOARD)
+
+
+func _step_check_reboard() -> void:
+	match _subphase:
+		0:
+			if String(_player.call("get_seat_state_name")) != "STANDING":
+				if _phase_ticks > 90:
+					_fail("SRV exit to the cargo deck timed out")
+				return
+			if _phase_ticks < 60:
+				return
+			_assert_true(String(_player.call("get_active_grid_id")) == "ShuttleGrid", "Must step out into ShuttleGrid")
+			_assert_true(_grid_manager.call("get_grid_node", "SRVGrid") == null, "SRVGrid must unregister when empty")
+			_assert_true(_player.is_on_floor() and absf(_player_g() - 0.3) < 0.01, "Must stand on the cargo deck at 0.3 g")
+			_subphase = 1
+		1:
+			if _drive_player_to_z(-6.1):
+				_assert_true(bool(_player.call("enter_pilot_seat")), "enter_pilot_seat() failed on the surface")
+				_subphase = 2
+				_phase_ticks = 0
+		2:
+			if String(_player.call("get_seat_state_name")) != "SEATED":
+				if _phase_ticks > 60:
+					_fail("Surface seat entry timed out")
+				return
+			print("[PASS] Phase P9: Re-boarded through the SRV bay and took the pilot seat")
+			_goto_phase(PHASE_LAUNCH)
+
+
+func _step_check_launch() -> void:
+	if _subphase == 0:
+		_hold("eva_up")
+		_subphase = 1
+		_phase_ticks = 0
+		return
+	if _subphase == 1:
+		if _phase_ticks < 120:
+			return
+		_hold("")
+		_assert_true(not bool(_shuttle_ctrl.get("landing").is_grounded()), "[Space] must lift off")
+		_assert_true(not bool(_hatch_console().get("enabled")), "Hatch must lock after lift-off")
+		_assert_true(not bool(_shuttle_grid.get_node("ShuttleHull/Room_Airlock/AftAirlockHatch").get_meta("is_open")), "Hatch must close on lift-off")
+		_assert_true(not (_shuttle_grid.get_node("ShuttleHull/BoardingRamp") as Node3D).visible, "Ramp must retract on lift-off")
+		_press("toggle_landing_gear")
+		_press("toggle_supercruise")
+		_subphase = 2
+		_phase_ticks = 0
+		return
+	if _phase_ticks == 5:
+		_assert_true(String(_shuttle_ctrl.call("get_supercruise_text")).contains("MASS LOCKED: Skadi"), "Low altitude must mass-lock: %s" % _shuttle_ctrl.call("get_supercruise_text"))
+	for _i in range(SIM_STEPS_PER_TICK):
+		var up := _moon_up()
+		var fwd: Vector3 = -_fm().orientation.z
+		var thrust := Vector3(0.0, 0.0, -1.0) if fwd.dot(up) > 0.8 else Vector3.ZERO
+		_shuttle_ctrl.call("set_test_flight_input", thrust, _steer(up))
+		_shuttle_ctrl.call("step_simulation", _last_delta)
+	if _sys().get_altitude("moon", _ship_pos()) > 5100.0:
+		_assert_true(String(_shuttle_ctrl.get("landing").get_gear_name()) == "UP", "Gear must retract")
+		_assert_true(float(_shuttle_ctrl.get("max_frame_change_error_m")) < 1e-3, "Ascent must be position-continuous")
+		print("[PASS] Phase P10: Launched and climbed clear of the mass lock; engaging Supercruise")
+		_shuttle_ctrl.call("set_nav_target", "station")
+		_goto_phase(PHASE_LEAVE_MOON)
+	elif _phase_ticks > 1500:
+		_fail("Never climbed out: %s" % _shuttle_ctrl.call("get_surface_text"))
+
+
 ## Diegetic readouts must fit their mounting surface and not overlap one another.
 func _verify_stage3_display_layout(panel: Label3D) -> void:
 	var boxes: Dictionary = {}
@@ -1517,6 +2139,7 @@ func _verify_stage3_display_layout(panel: Label3D) -> void:
 		"CockpitPowerMfdLabel",
 		"CockpitThermalMfdLabel",
 		"CockpitNavMfdLabel",
+		"CockpitSurfaceMfdLabel",
 	]:
 		var label := _shuttle_grid.get_node_or_null("ShuttleHull/Room_Cockpit/%s" % label_name) as Label3D
 		_assert_true(label != null, "Missing %s" % label_name)
@@ -1525,7 +2148,7 @@ func _verify_stage3_display_layout(panel: Label3D) -> void:
 			var box: AABB = boxes[label_name]
 			_assert_true(box.position.x > -2.5 and box.end.x < 2.5, "%s clips the cockpit wall: %s" % [label_name, str(box)])
 			_assert_true(box.end.y < 1.0, "%s reaches the canopy roof: %s" % [label_name, str(box)])
-	for stage3_name in ["CockpitPowerMfdLabel", "CockpitThermalMfdLabel", "CockpitNavMfdLabel"]:
+	for stage3_name in ["CockpitPowerMfdLabel", "CockpitThermalMfdLabel", "CockpitNavMfdLabel", "CockpitSurfaceMfdLabel"]:
 		for other_name in boxes:
 			if other_name != stage3_name:
 				_assert_true(not (boxes[stage3_name] as AABB).intersects(boxes[other_name]), "%s overlaps %s" % [stage3_name, other_name])
@@ -1536,11 +2159,12 @@ func _verify_stage3_display_layout(panel: Label3D) -> void:
 
 
 ## Slides the player along the shuttle centerline in small steps; returns true on arrival.
-func _drive_player_to_z(target_z: float) -> bool:
+func _drive_player_to_z(target_z: float, lane_x: float = 0.0) -> bool:
 	var grid := _shuttle_grid as Node3D
 	var pos := grid.to_local(_player.global_position)
-	var next_z := move_toward(pos.z, target_z, WALK_STEP_M)
-	_player.global_position = grid.to_global(Vector3(move_toward(pos.x, 0.0, WALK_STEP_M), pos.y, next_z))
+	# Change lanes before advancing so doorways and the reactor are cleared.
+	var next_z := move_toward(pos.z, target_z, WALK_STEP_M if absf(pos.x - lane_x) < 0.2 else 0.0)
+	_player.global_position = grid.to_global(Vector3(move_toward(pos.x, lane_x, WALK_STEP_M), pos.y, next_z))
 	return absf(next_z - target_z) < 1e-3
 
 
@@ -1705,7 +2329,7 @@ func _finish_and_quit(code: int) -> void:
 			printerr("[FAIL] %s" % msg)
 		code = 1
 	else:
-		print("[PASS] Stage 4a scene verification passed with 0 errors.")
+		print("[PASS] Stage 4b scene verification passed with 0 errors.")
 
 	if _scene != null and is_instance_valid(_scene):
 		_scene.free()

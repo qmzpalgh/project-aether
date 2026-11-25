@@ -279,6 +279,8 @@ func step_simulation(delta: float) -> void:
 		else:
 			_apply_undocked_world_transforms(station_basis_sys)
 		_update_clamp_jaws(delta, false)
+	elif _step_surface_mode(delta, station_basis_sys):
+		_update_clamp_jaws(delta, false)
 	elif is_station_glide():
 		_step_station_glide(delta, station_basis_sys)
 		_update_clamp_jaws(delta, false)
@@ -945,7 +947,7 @@ func _update_diegetic_mfds() -> void:
 		)
 
 	if _cockpit_sys_mfd_label != null:
-		var grav_g := last_telemetry.apparent_gravity_g_body.length()
+		var grav_g := get_apparent_gravity_g_body().length()
 		var cam_name := vanity_camera.get_active_view_name() if vanity_camera != null else "FIRST_PERSON"
 		var target_str := combat_lockout.target_lock_id if not combat_lockout.target_lock_id.is_empty() else "NONE"
 		_cockpit_sys_mfd_label.text = (
@@ -1032,7 +1034,17 @@ func is_station_glide() -> bool:
 
 ## True while the FSD, not the thrusters, is moving the ship.
 func is_fsd_moving() -> bool:
-	return is_supercruising() or is_station_glide()
+	return is_supercruising() or is_station_glide() or is_surface_glide()
+
+
+## True while the FSD glide is carrying the ship down to a planetary surface (Stage 4b).
+func is_surface_glide() -> bool:
+	return supercruise != null and supercruise.is_surface_gliding()
+
+
+## Stage 4b hook: handles landed / gliding steps. Returns true when it consumed the step.
+func _step_surface_mode(_delta: float, _station_basis_sys: Basis) -> bool:
+	return false
 
 
 ## Heliocentric ship position (pad position while docked).
@@ -1146,7 +1158,7 @@ func _update_nav_eta(delta: float) -> void:
 		_nav_eta_s = supercruise.estimate_eta_s(star_system, nav_target_id, _get_heading_d())
 		return
 	_nav_eta_s = INF
-	if not docking_controller.is_free_flying() or is_station_glide():
+	if not docking_controller.is_free_flying() or is_fsd_moving():
 		return
 	var to_target := instance_frame.body_to_local(star_system, nav_target_id).sub(
 		flight_model.position_d
@@ -1179,6 +1191,8 @@ func get_supercruise_text() -> String:
 			text += " | STATION DROP [B]"
 		elif supercruise.get_drop_block_reason(star_system).is_empty():
 			text += " | DROP READY [B]"
+	elif is_surface_glide():
+		text += " %s" % StarSystemModelScript.format_light_speed(supercruise.speed_mps)
 	elif is_station_glide():
 		text += " %s" % StarSystemModelScript.format_distance(supercruise.rel_pos_d.length())
 	else:

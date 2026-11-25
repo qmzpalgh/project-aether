@@ -46,6 +46,12 @@ func register_grid_node(
 		_active_grid_node = grid_node
 
 
+## Removes a grid from handoff resolution. The active grid must be switched away first.
+func unregister_grid_node(grid_id: String) -> void:
+	_grid_nodes.erase(grid_id)
+	_grid_order.erase(grid_id)
+
+
 ## Returns the registered PhysicsGridNode matching `grid_id`, or null.
 func get_grid_node(grid_id: String) -> PhysicsGridNodeScript:
 	return _grid_nodes.get(grid_id, null) as PhysicsGridNodeScript

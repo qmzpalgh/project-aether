@@ -33,4 +33,6 @@ func build_stage4a() -> void:
 	shuttle_controller.setup_stage4a(star_system, celestial_view, system_grid, nav_mfd)
 	player.setup_stage4a()
 	player.camera_3d.far = CelestialViewScript.CAMERA_FAR_M
+	player.camera_3d.near = CelestialViewScript.CAMERA_NEAR_M
 	vanity_camera.camera_3d.far = CelestialViewScript.CAMERA_FAR_M
+	vanity_camera.camera_3d.near = CelestialViewScript.CAMERA_NEAR_M

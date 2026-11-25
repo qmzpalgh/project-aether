@@ -32,6 +32,16 @@ This document holds milestones and endgame systems deferred beyond the Stages 1â
 - **Multi-LOD Planetary Terrain & Polish Pass:** Multi-LOD spherical terrain streaming and surface shaders replacing Stage 4b greybox moons, alongside PBR materials, lighting, rigged seat/airlock animations, VFX, and `AudioStreamPlayer3D` spatial audio replacing Stages 1â€“6 greybox debug overrides across all implemented grids and hulls, plus toggleable Debug HUD support.
 - **Exit Criteria:** Gate passes when headless BGS transition, faction influence, and multi-ship roster persistence tests (`JSON` / `ConfigFile` / `ResourceSaver`) pass; full regression run including `tests/test_sanity.gd` exits `0`; and Stage 7 `.tscn` scenes instantiate with zero script or load errors.
 
+## Polish Backlog
+
+Play-test findings on completed stages, tracked separately from feature milestones. Nothing here blocks a gate; each item is fixed only when explicitly scheduled (default: the Stage 7 polish pass). Causes are suspected, not yet confirmed.
+
+| ID | Area | Found | Observation | Suspected cause / where to look | Status |
+|---|---|---|---|---|---|
+| P-01 | Moon terrain LOD | Stage 4b | LOD changes pop visibly. | Four children swap in at once with no geomorph or cross-fade (`PlanetTerrainView._visit`). | Open |
+| P-02 | Moon from orbit | Stage 4b | The planet looks completely smooth from orbit, then terrain pops in up close. | Untextured sphere proxy above 600 km, then coarse chunks whose vertex normals and colors cannot carry sub-cell relief (`CelestialView`, `PlanetTerrainView`). | Open |
+| P-03 | Moon terrain variety | Stage 4b | Close-up terrain looks really good, but medium ranges show noticeable repetition. | Four fixed crater scales sharing one profile, with no regional variation in density or type (`PlanetTerrain.height_at`). | Open |
+
 ## Post-Stage-7 Backlog
 
 - **Modular Fleet Scale (~40 Hulls):** Spanning Small, Medium, and Large landing pads across multi-role, combat, exploration, freight, and mining classes with configurable Cargo Hold racks and outfitted Engineering module grades.

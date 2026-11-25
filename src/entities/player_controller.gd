@@ -52,11 +52,12 @@ var _arc_welder: ArcWelderToolScript = null
 var _test_tool_trigger: bool = false
 ## Decaying world-space knockback; grounded locomotion modes recompute velocity every step.
 var _knockback_vel: Vector3 = Vector3.ZERO
+var _world_mask: int = MASK_WORLD_SOLIDS
 
 
 func _init() -> void:
 	collision_layer = LAYER_PLAYER
-	collision_mask = MASK_WORLD_SOLIDS
+	collision_mask = _world_mask
 	floor_snap_length = 0.25
 	floor_max_angle = deg_to_rad(52.0)
 	platform_on_leave = CharacterBody3D.PLATFORM_ON_LEAVE_ADD_VELOCITY
@@ -152,12 +153,23 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		var motion := event as InputEventMouseMotion
 		if seat_transition != null and seat_transition.is_seated():
-			if shuttle_controller != null and shuttle_controller.get_vanity_camera() != null:
-				if shuttle_controller.get_vanity_camera().handle_unhandled_input(event):
-					return
+			if _handle_seated_mouse(event):
+				return
 			_apply_cockpit_head_look(motion.relative)
 			return
 		_apply_mouse_look(motion.relative)
+
+
+## Lets the occupied vehicle consume mouse motion. Returns false for cockpit head-look.
+func _handle_seated_mouse(event: InputEvent) -> bool:
+	if shuttle_controller == null or shuttle_controller.get_vanity_camera() == null:
+		return false
+	return shuttle_controller.get_vanity_camera().handle_unhandled_input(event)
+
+
+## Stage 4b hook: adds optional rows before a snapshot is shown.
+func _decorate_snapshot(_snap: DebugHudSnapshotScript) -> void:
+	pass
 
 
 func _physics_process(delta: float) -> void:
@@ -181,8 +193,8 @@ func _physics_process(delta: float) -> void:
 
 	var gravity_accel: Vector3 = frame.compute_gravity_acceleration(local_pos)
 	var coriolis_accel: Vector3 = frame.compute_coriolis_acceleration(local_vel)
-	var gravity_g: Vector3 = frame.rotating_frame.compute_gravity_in_g(local_pos)
-	var local_up: Vector3 = frame.rotating_frame.compute_local_up(local_pos, Vector3.UP)
+	var gravity_g: Vector3 = frame.compute_gravity_in_g(local_pos)
+	var local_up: Vector3 = frame.compute_local_up(local_pos, Vector3.UP)
 	var interior_accel := _get_interior_apparent_accel(active_node)
 	if interior_accel != Vector3.ZERO:
 		gravity_accel += interior_accel
@@ -342,7 +354,7 @@ func toggle_mag_boots_for_test() -> bool:
 	)
 	var frame := active_node.get_frame()
 	var local_pos := active_node.world_to_local_pos(global_position)
-	var grav_mag := frame.rotating_frame.compute_gravity_magnitude_g(local_pos)
+	var grav_mag := frame.compute_gravity_in_g(local_pos).length()
 	locomotion.update_mode(grav_mag, bool(ferrous_hit["hit"]), ferrous_hit["normal"] as Vector3)
 	_push_hud_snapshot()
 	return latched
@@ -376,10 +388,10 @@ func teleport_for_test_in_grid(
 	if active_node != null:
 		var frame := active_node.get_frame()
 		var resolved_pos: Vector3 = handoff.position
-		var grav_mag: float = frame.rotating_frame.compute_gravity_magnitude_g(resolved_pos)
+		var grav_mag: float = frame.compute_gravity_in_g(resolved_pos).length()
 		var ferrous_hit := _probe_ferrous_surface(active_node)
 		locomotion.update_mode(grav_mag, bool(ferrous_hit["hit"]), ferrous_hit["normal"] as Vector3)
-		var local_up := frame.rotating_frame.compute_local_up(resolved_pos, Vector3.UP)
+		var local_up := frame.compute_local_up(resolved_pos, Vector3.UP)
 		_configure_character_body_mode(active_node, locomotion.mode, local_up)
 	_push_hud_snapshot()
 
@@ -390,7 +402,7 @@ func _ensure_rig() -> void:
 	_rig_ready = true
 
 	collision_layer = LAYER_PLAYER
-	collision_mask = MASK_WORLD_SOLIDS
+	collision_mask = _world_mask
 
 	var col_shape := get_node_or_null("CollisionShape3D") as CollisionShape3D
 	if col_shape == null:
@@ -730,7 +742,7 @@ func _set_player_collision_enabled(enabled_col: bool) -> void:
 	if _player_collider != null:
 		_player_collider.disabled = not enabled_col
 	collision_layer = LAYER_PLAYER if enabled_col else 0
-	collision_mask = MASK_WORLD_SOLIDS if enabled_col else 0
+	collision_mask = _world_mask if enabled_col else 0
 
 
 func _step_seated_or_transition(delta: float) -> void:
@@ -871,6 +883,7 @@ func _push_hud_snapshot() -> void:
 		_apply_stage4a_hud_fields(seated_snap, true)
 		if shuttle_controller.is_fsd_moving():
 			seated_snap.cruise_speed_mps = shuttle_controller.get_speed_mps()
+		_decorate_snapshot(seated_snap)
 		debug_hud.update_snapshot(seated_snap)
 		debug_hud.set_combat_reticle_visible(shuttle_controller.get_combat_lockout().is_combat_reticle_visible())
 		return
@@ -886,7 +899,7 @@ func _push_hud_snapshot() -> void:
 	var local_vel := active_node.world_to_local_dir(world_vel)
 
 	_last_gravity_g = (
-		frame.rotating_frame.compute_gravity_in_g(local_pos)
+		frame.compute_gravity_in_g(local_pos)
 		+ _get_interior_apparent_accel(active_node) / PlayerLocomotionModelScript.STANDARD_GRAVITY
 	)
 	_last_local_vel = local_vel
@@ -908,6 +921,7 @@ func _push_hud_snapshot() -> void:
 	_apply_stage3_hud_fields(snap, in_shuttle, seat_transition == null or seat_transition.is_standing())
 	_apply_stage4a_hud_fields(snap, in_shuttle)
 	debug_hud.set_combat_reticle_visible(true)
+	_decorate_snapshot(snap)
 	debug_hud.update_snapshot(snap)
 
 

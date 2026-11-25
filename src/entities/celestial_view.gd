@@ -8,12 +8,14 @@ extends Node3D
 const Vector3dScript := preload("res://src/core/math/vector3d.gd")
 const StarSystemModelScript := preload("res://src/core/astro/star_system_model.gd")
 
-const FARTHEST_SHELL_M := 36000.0
+const FARTHEST_SHELL_M := 200000.0
 const SHELL_RATIO := 0.75
 const MIN_ANGULAR_RADIUS := 0.0012
-const STAR_FIELD_RADIUS_M := 90000.0
+const STAR_FIELD_RADIUS_M := 250000.0
 const STAR_FIELD_COUNT := 600
-const CAMERA_FAR_M := 120000.0
+## far / near stays near 4e6: beyond that the float32 far frustum plane degenerates.
+const CAMERA_FAR_M := 400000.0
+const CAMERA_NEAR_M := 0.1
 const BODY_COLORS := {
 	StarSystemModelScript.STAR: Color(1.0, 0.93, 0.7),
 	StarSystemModelScript.GAS_GIANT: Color(0.82, 0.66, 0.46),
@@ -170,7 +172,7 @@ func _build_star_field() -> void:
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.albedo_color = Color(0.9, 0.95, 1.0)
 	var box := BoxMesh.new()
-	box.size = Vector3.ONE * 130.0
+	box.size = Vector3.ONE * STAR_FIELD_RADIUS_M * 0.00145
 	box.material = mat
 	var multi := MultiMesh.new()
 	multi.transform_format = MultiMesh.TRANSFORM_3D

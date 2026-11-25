@@ -18,6 +18,8 @@ var _tool_status_label: Label = null
 var _system_frame_label: Label = null
 var _nav_label: Label = null
 var _supercruise_label: Label = null
+var _surface_label: Label = null
+var _srv_label: Label = null
 var _prompt_label: Label = null
 var _crosshair: ColorRect = null
 
@@ -69,6 +71,8 @@ func update_snapshot(snapshot: DebugHudSnapshotScript) -> void:
 	_set_optional_row(_system_frame_label, snapshot.system_frame_text)
 	_set_optional_row(_nav_label, snapshot.nav_text)
 	_set_optional_row(_supercruise_label, snapshot.supercruise_text)
+	_set_optional_row(_surface_label, snapshot.surface_text)
+	_set_optional_row(_srv_label, snapshot.srv_text)
 
 	_overlay_text = snapshot.format_full_overlay()
 
@@ -132,6 +136,18 @@ func get_nav_text() -> String:
 func get_supercruise_text() -> String:
 	_ensure_ui()
 	return _supercruise_label.text
+
+
+## Returns the optional Stage 4b planetary surface row.
+func get_surface_text() -> String:
+	_ensure_ui()
+	return _surface_label.text
+
+
+## Returns the optional Stage 4b SRV row.
+func get_srv_text() -> String:
+	_ensure_ui()
+	return _srv_label.text
 
 
 ## Displays or clears the bottom-center [F] interaction prompt.
@@ -239,6 +255,12 @@ func _ensure_ui() -> void:
 	_supercruise_label = _create_row_label("SupercruiseLabel", "")
 	_supercruise_label.add_theme_color_override("font_color", Color(0.6, 0.85, 1.0))
 	_supercruise_label.visible = false
+	_surface_label = _create_row_label("SurfaceLabel", "")
+	_surface_label.add_theme_color_override("font_color", Color(0.62, 0.8, 1.0))
+	_surface_label.visible = false
+	_srv_label = _create_row_label("SrvLabel", "")
+	_srv_label.add_theme_color_override("font_color", Color(0.62, 1.0, 0.7))
+	_srv_label.visible = false
 
 	vbox.add_child(_grid_label)
 	vbox.add_child(_gravity_label)
@@ -253,6 +275,8 @@ func _ensure_ui() -> void:
 	vbox.add_child(_system_frame_label)
 	vbox.add_child(_nav_label)
 	vbox.add_child(_supercruise_label)
+	vbox.add_child(_surface_label)
+	vbox.add_child(_srv_label)
 
 	_prompt_label = Label.new()
 	_prompt_label.name = "InteractionPrompt"
