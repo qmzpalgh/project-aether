@@ -47,6 +47,7 @@ var _stand_anchor: Node3D = null
 var _player_collider: CollisionShape3D = null
 
 var _stage3_enabled: bool = false
+var _stage4a_enabled: bool = false
 var _arc_welder: ArcWelderToolScript = null
 var _test_tool_trigger: bool = false
 ## Decaying world-space knockback; grounded locomotion modes recompute velocity every step.
@@ -106,6 +107,12 @@ func setup_stage3(tool_enabled: bool = true) -> void:
 		_arc_welder.name = "ArcWelderTool"
 		camera_3d.add_child(_arc_welder)
 		_arc_welder.setup(camera_3d)
+	_push_hud_snapshot()
+
+
+## Enables Stage 4a Supercruise input and SystemFrame / nav HUD rows.
+func setup_stage4a() -> void:
+	_stage4a_enabled = true
 	_push_hud_snapshot()
 
 
@@ -775,6 +782,8 @@ func _handle_seated_flight_inputs(delta: float) -> void:
 
 	_handle_stage3_systems_inputs()
 
+	_handle_stage4a_inputs(delta)
+
 	if Input.is_action_just_pressed("toggle_flight_assist"):
 		shuttle_controller.toggle_flight_assist()
 	if Input.is_action_just_pressed("toggle_rotational_correction"):
@@ -830,6 +839,12 @@ func _handle_seated_flight_inputs(delta: float) -> void:
 			var prompt := "[F] Exit Seat | [K] %s | [Z] FA | [C] RC | [V] Vanity" % dock_action
 			if _stage3_enabled:
 				prompt += " | [1-4] Pips | [X] Silent"
+			if _stage4a_enabled:
+				prompt += "\n[B] %s | [N] Target" % (
+					"Drop" if shuttle_controller.is_supercruising() else "Supercruise"
+				)
+				if shuttle_controller.is_supercruising():
+					prompt += " | [W/S] or [-/=] Throttle"
 			debug_hud.set_interaction_prompt(prompt)
 
 
@@ -853,6 +868,9 @@ func _push_hud_snapshot() -> void:
 		seated_snap.flight_status = shuttle_controller.get_flight_status_text()
 		seated_snap.combat_lockout_text = shuttle_controller.get_combat_lockout().get_lockout_status_text()
 		_apply_stage3_hud_fields(seated_snap, true, false)
+		_apply_stage4a_hud_fields(seated_snap, true)
+		if shuttle_controller.is_fsd_moving():
+			seated_snap.cruise_speed_mps = shuttle_controller.get_speed_mps()
 		debug_hud.update_snapshot(seated_snap)
 		debug_hud.set_combat_reticle_visible(shuttle_controller.get_combat_lockout().is_combat_reticle_visible())
 		return
@@ -888,6 +906,7 @@ func _push_hud_snapshot() -> void:
 		snap.flight_status = shuttle_controller.get_flight_status_text()
 		snap.combat_lockout_text = shuttle_controller.get_combat_lockout().get_lockout_status_text()
 	_apply_stage3_hud_fields(snap, in_shuttle, seat_transition == null or seat_transition.is_standing())
+	_apply_stage4a_hud_fields(snap, in_shuttle)
 	debug_hud.set_combat_reticle_visible(true)
 	debug_hud.update_snapshot(snap)
 
@@ -904,6 +923,15 @@ func _apply_stage3_hud_fields(
 		snap.thermal_warning_text = shuttle_controller.get_thermal_warning_text()
 	if show_tool and _arc_welder != null:
 		snap.tool_status = _arc_welder.get_status_text()
+
+
+func _apply_stage4a_hud_fields(snap: DebugHudSnapshotScript, in_shuttle: bool) -> void:
+	if not _stage4a_enabled:
+		return
+	snap.system_frame_text = shuttle_controller.get_system_frame_text(global_position)
+	if in_shuttle:
+		snap.nav_text = shuttle_controller.get_nav_text()
+		snap.supercruise_text = shuttle_controller.get_supercruise_text()
 
 
 ## Linear-thrust apparent acceleration while aboard the free-flying shuttle (zero otherwise).
@@ -947,6 +975,20 @@ func _handle_stage3_systems_inputs() -> void:
 		shuttle_controller.toggle_silent_running()
 	if Input.is_action_just_pressed("debug_damage_module"):
 		shuttle_controller.debug_damage_module()
+
+
+func _handle_stage4a_inputs(delta: float) -> void:
+	if not _stage4a_enabled:
+		return
+	if Input.is_action_just_pressed("toggle_supercruise"):
+		shuttle_controller.toggle_supercruise()
+	if Input.is_action_just_pressed("cycle_nav_target"):
+		shuttle_controller.cycle_nav_target()
+	shuttle_controller.adjust_cruise_throttle(
+		Input.get_axis("cruise_throttle_down", "cruise_throttle_up")
+		* ShuttleControllerScript.SupercruiseModelScript.THROTTLE_RATE
+		* delta
+	)
 
 
 func _handle_stage3_tool_inputs() -> void:

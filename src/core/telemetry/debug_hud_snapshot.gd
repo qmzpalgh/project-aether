@@ -2,6 +2,8 @@ class_name DebugHudSnapshot
 extends RefCounted
 ## Immutable-style telemetry snapshot and line formatter for the Debug HUD.
 
+const LIGHT_SPEED_MPS := 299792458.0
+
 var grid_id: String = "StationGrid"
 var local_gravity_g: Vector3 = Vector3.ZERO
 var local_velocity_mps: Vector3 = Vector3.ZERO
@@ -13,6 +15,11 @@ var combat_lockout_text: String = ""
 var systems_status: String = ""
 var tool_status: String = ""
 var thermal_warning_text: String = ""
+var system_frame_text: String = ""
+var nav_text: String = ""
+var supercruise_text: String = ""
+## Positive while cruising; 64-bit because cruise speeds exceed Vector3 display precision.
+var cruise_speed_mps: float = 0.0
 
 
 func format_grid_id() -> String:
@@ -25,6 +32,10 @@ func format_gravity() -> String:
 
 
 func format_velocity() -> String:
+	if cruise_speed_mps > 0.0:
+		return "Local Velocity: %.2f m/s | %.2f km/s | %.5f c" % [
+			cruise_speed_mps, cruise_speed_mps / 1000.0, cruise_speed_mps / LIGHT_SPEED_MPS
+		]
 	var v := _clean_vec3(local_velocity_mps)
 	return "Local Velocity: %.2f m/s (%.2f, %.2f, %.2f)" % [v.length(), v.x, v.y, v.z]
 
@@ -48,7 +59,14 @@ func format_full_overlay() -> String:
 		lines.append(flight_status)
 	if not combat_lockout_text.is_empty():
 		lines.append(combat_lockout_text)
-	for extra in [systems_status, thermal_warning_text, tool_status]:
+	for extra in [
+		systems_status,
+		thermal_warning_text,
+		tool_status,
+		system_frame_text,
+		nav_text,
+		supercruise_text,
+	]:
 		if not extra.is_empty():
 			lines.append(extra)
 	return "\n".join(lines)

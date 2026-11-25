@@ -70,6 +70,16 @@ static func build(
 	return result
 
 
+## Adds the Stage 4a navigation / Supercruise MFD to the upper-right canopy frame (clear of the Debug HUD) of a built shuttle.
+static func add_nav_mfd(shuttle_root: Node3D) -> Label3D:
+	var room := shuttle_root.get_node("ShuttleHull/Room_Cockpit") as Node3D
+	var label := _add_label(room, "CockpitNavMfdLabel", Vector3(0.8, 0.74, -8.9), "NAV MFD", 22, Vector3(0.1, -0.35, 0.0))
+	label.pixel_size = 0.0016
+	label.modulate = Color(1.0, 0.8, 0.35)
+	label.outline_size = 4
+	return label
+
+
 static func _build_airlock(parent: Node3D, orange: Material, green: Material) -> Dictionary:
 	var room := Node3D.new()
 	room.name = "Room_Airlock"

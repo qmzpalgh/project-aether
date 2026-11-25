@@ -305,6 +305,21 @@ func step(
 	return build_snapshot()
 
 
+## Rotates under FA-ON rate control without translating or accelerating (Supercruise attitude).
+func step_attitude(angular_cmd_body: Vector3, dt: float) -> void:
+	var saved_pos := position_d
+	var saved_vel := linear_velocity_sys
+	var saved_fa := flight_assist_enabled
+	var control := FlightControlInput.new()
+	control.angular_cmd_body = angular_cmd_body
+	flight_assist_enabled = true
+	linear_velocity_sys = Vector3.ZERO
+	step(control, dt)
+	position_d = saved_pos
+	linear_velocity_sys = saved_vel
+	flight_assist_enabled = saved_fa
+
+
 func apply_collision_impulse(
 	normal_sys: Vector3,
 	surface_vel_sys: Vector3 = Vector3.ZERO,

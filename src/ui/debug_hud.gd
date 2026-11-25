@@ -15,6 +15,9 @@ var _combat_lockout_label: Label = null
 var _systems_status_label: Label = null
 var _thermal_warning_label: Label = null
 var _tool_status_label: Label = null
+var _system_frame_label: Label = null
+var _nav_label: Label = null
+var _supercruise_label: Label = null
 var _prompt_label: Label = null
 var _crosshair: ColorRect = null
 
@@ -63,6 +66,9 @@ func update_snapshot(snapshot: DebugHudSnapshotScript) -> void:
 	_set_optional_row(_systems_status_label, snapshot.systems_status)
 	_set_optional_row(_thermal_warning_label, snapshot.thermal_warning_text)
 	_set_optional_row(_tool_status_label, snapshot.tool_status)
+	_set_optional_row(_system_frame_label, snapshot.system_frame_text)
+	_set_optional_row(_nav_label, snapshot.nav_text)
+	_set_optional_row(_supercruise_label, snapshot.supercruise_text)
 
 	_overlay_text = snapshot.format_full_overlay()
 
@@ -108,6 +114,24 @@ func get_thermal_warning_text() -> String:
 func get_tool_status_text() -> String:
 	_ensure_ui()
 	return _tool_status_label.text
+
+
+## Returns the optional Stage 4a heliocentric coordinate row.
+func get_system_frame_text() -> String:
+	_ensure_ui()
+	return _system_frame_label.text
+
+
+## Returns the optional Stage 4a navigation target row.
+func get_nav_text() -> String:
+	_ensure_ui()
+	return _nav_label.text
+
+
+## Returns the optional Stage 4a Supercruise row.
+func get_supercruise_text() -> String:
+	_ensure_ui()
+	return _supercruise_label.text
 
 
 ## Displays or clears the bottom-center [F] interaction prompt.
@@ -207,6 +231,14 @@ func _ensure_ui() -> void:
 	_thermal_warning_label.visible = false
 	_tool_status_label = _create_row_label("ToolStatusLabel", "")
 	_tool_status_label.visible = false
+	_system_frame_label = _create_row_label("SystemFrameLabel", "")
+	_system_frame_label.visible = false
+	_nav_label = _create_row_label("NavLabel", "")
+	_nav_label.add_theme_color_override("font_color", Color(1.0, 0.8, 0.35))
+	_nav_label.visible = false
+	_supercruise_label = _create_row_label("SupercruiseLabel", "")
+	_supercruise_label.add_theme_color_override("font_color", Color(0.6, 0.85, 1.0))
+	_supercruise_label.visible = false
 
 	vbox.add_child(_grid_label)
 	vbox.add_child(_gravity_label)
@@ -218,9 +250,13 @@ func _ensure_ui() -> void:
 	vbox.add_child(_systems_status_label)
 	vbox.add_child(_thermal_warning_label)
 	vbox.add_child(_tool_status_label)
+	vbox.add_child(_system_frame_label)
+	vbox.add_child(_nav_label)
+	vbox.add_child(_supercruise_label)
 
 	_prompt_label = Label.new()
 	_prompt_label.name = "InteractionPrompt"
+	_prompt_label.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	_prompt_label.anchor_left = 0.5
 	_prompt_label.anchor_right = 0.5
 	_prompt_label.anchor_top = 1.0

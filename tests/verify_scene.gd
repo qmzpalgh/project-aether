@@ -1,15 +1,17 @@
 extends SceneTree
-## Headless Stage 3 scene verification: power pips, Silent Running / auto-vent thermal loop,
+## Headless Stage 4a scene verification: 64-bit star system, floating-origin rebasing, and a full Supercruise
+## round trip (station -> gas giant -> moon -> station), on top of the Stage 3 regression: power pips, Silent Running / auto-vent thermal loop,
 ## module faults + hazard shocks, mid-flight seat exit under FA OFF / FA ON, Arc Welder repair, and HUD,
-## followed by the full Stage 2 flight / vanity / re-dock / tram regression on the Stage 3 scene.
+## followed by the full Stage 2 flight / vanity / re-dock / tram regression on the Stage 4a scene.
 ##
 ## Usage:
 ##   godot --headless --path . -s res://tests/verify_scene.gd
 
-const STAGE3_SCENE_PATH := "res://scenes/stage3_systems.tscn"
+const STAGE4A_SCENE_PATH := "res://scenes/stage4a_system.tscn"
 const LEGACY_SCENE_PATHS := [
 	"res://scenes/stage1_station.tscn",
 	"res://scenes/stage2_flight.tscn",
+	"res://scenes/stage3_systems.tscn",
 ]
 const MODULE_NODE_PATHS := {
 	"reactor_core": "ShuttleHull/Room_EngineeringBay/ReactorCore",
@@ -22,6 +24,21 @@ const WALK_STEP_M := 0.12
 const ShipModuleNodeScript := preload("res://src/entities/ship_module_node.gd")
 const FAULT_COLOR := Color(0.85, 0.12, 0.08)
 const REPAIR_COLOR := Color(0.95, 0.8, 0.1)
+const StarSystemModelScript := preload("res://src/core/astro/star_system_model.gd")
+const PlayerLocomotionModelScript := preload("res://src/core/physics/player_locomotion_model.gd")
+const Vector3dScript := preload("res://src/core/math/vector3d.gd")
+const LIGHT_SPEED := StarSystemModelScript.LIGHT_SPEED_MPS
+const PHASE_DEPART := 20
+const PHASE_CHARGE := 21
+const PHASE_TO_GIANT := 22
+const PHASE_TO_MOON := 23
+const PHASE_ORBIT_WALK := 24
+const PHASE_LEAVE_MOON := 25
+const PHASE_TO_STATION := 26
+const PHASE_APPROACH := 27
+const PHASE_EVA_REBASE := 28
+const PHASE_DONE := 17
+const SIM_STEPS_PER_TICK := 8
 const TramKinematicsScript := preload("res://src/core/physics/tram_kinematics.gd")
 const REQUIRED_INPUT_ACTIONS := [
 	# Stage 1 actions
@@ -59,6 +76,11 @@ const REQUIRED_INPUT_ACTIONS := [
 	"toggle_arc_welder",
 	"fire_tool",
 	"debug_damage_module",
+	# Stage 4a actions
+	"toggle_supercruise",
+	"cycle_nav_target",
+	"cruise_throttle_up",
+	"cruise_throttle_down",
 ]
 
 
@@ -127,6 +149,11 @@ var _weld_start_battery: float = 0.0
 var _shock_start_z: float = 0.0
 var _saw_repairing: bool = false
 var _pressed_actions: Dictionary = {}
+var _max_cruise_c: float = 0.0
+var _saw_well_braking: bool = false
+var _orbit_ref_local: Vector3 = Vector3.ZERO
+var _max_orbit_drift: float = 0.0
+var _rebases_before: int = 0
 
 
 func _initialize() -> void:
@@ -148,15 +175,15 @@ func _initialize() -> void:
 			if legacy_inst != null:
 				legacy_inst.free()
 
-	var packed := ResourceLoader.load(STAGE3_SCENE_PATH) as PackedScene
+	var packed := ResourceLoader.load(STAGE4A_SCENE_PATH) as PackedScene
 	if packed == null:
-		_fail("Failed to load PackedScene: %s" % STAGE3_SCENE_PATH)
+		_fail("Failed to load PackedScene: %s" % STAGE4A_SCENE_PATH)
 		_finish_and_quit(1)
 		return
 
 	_scene = packed.instantiate()
 	if _scene == null:
-		_fail("Failed to instantiate %s" % STAGE3_SCENE_PATH)
+		_fail("Failed to instantiate %s" % STAGE4A_SCENE_PATH)
 		_finish_and_quit(1)
 		return
 
@@ -210,8 +237,8 @@ func _physics_process(delta: float) -> bool:
 			_finish_and_quit(1)
 			return true
 
-	if _total_ticks > 4200:
-		_fail("Timed out waiting for Stage 3 verification phases (phase=%d)" % _phase)
+	if _total_ticks > 9000:
+		_fail("Timed out waiting for Stage 4a verification phases (phase=%d)" % _phase)
 		_finish_and_quit(1)
 		return true
 
@@ -268,12 +295,30 @@ func _physics_process(delta: float) -> bool:
 		16:
 			# Open-space EVA transition StationGrid -> SystemFrame 0.00g.
 			_step_check_open_space_system_frame()
+		PHASE_DEPART:
+			_step_check_depart_mass_lock()
+		PHASE_CHARGE:
+			_step_check_charge()
+		PHASE_TO_GIANT:
+			_step_check_cruise_to_giant()
+		PHASE_TO_MOON:
+			_step_check_cruise_to_moon()
+		PHASE_ORBIT_WALK:
+			_step_check_orbit_walk()
+		PHASE_LEAVE_MOON:
+			_step_check_leave_moon()
+		PHASE_TO_STATION:
+			_step_check_cruise_to_station()
+		PHASE_APPROACH:
+			_step_check_station_approach()
+		PHASE_EVA_REBASE:
+			_step_check_eva_rebase()
 
 	if not _failures.is_empty():
 		_finish_and_quit(1)
 		return true
 
-	if _phase == 17:
+	if _phase == PHASE_DONE:
 		_finish_and_quit(0 if _failures.is_empty() and _error_logger.errors.is_empty() else 1)
 		return true
 
@@ -286,8 +331,8 @@ func _verify_project_settings() -> void:
 
 	var main_scene := String(ProjectSettings.get_setting("application/run/main_scene", ""))
 	_assert_true(
-		main_scene == STAGE3_SCENE_PATH,
-		"Expected application/run/main_scene='%s', got '%s'" % [STAGE3_SCENE_PATH, main_scene]
+		main_scene == STAGE4A_SCENE_PATH,
+		"Expected application/run/main_scene='%s', got '%s'" % [STAGE4A_SCENE_PATH, main_scene]
 	)
 
 	var layer7 := String(ProjectSettings.get_setting("layer_names/3d_physics/layer_7", ""))
@@ -298,7 +343,7 @@ func _verify_project_settings() -> void:
 
 
 func _verify_input_actions() -> void:
-	_assert_true(REQUIRED_INPUT_ACTIONS.size() == 32, "Expected 32 required input actions")
+	_assert_true(REQUIRED_INPUT_ACTIONS.size() == 36, "Expected 36 required input actions")
 	for action in REQUIRED_INPUT_ACTIONS:
 		_assert_true(InputMap.has_action(action), "Missing InputMap action: %s" % action)
 
@@ -459,7 +504,7 @@ func _step_check_undocking() -> void:
 
 		var err_mps := float(_shuttle_ctrl.call("get_last_handoff_velocity_error_mps"))
 		_assert_true(err_mps <= 1e-3, "Undock momentum handoff error %.6f > 1e-3 m/s" % err_mps)
-		_assert_true(_shuttle_grid.get_parent() == _scene, "ShuttleGrid must reparent to Stage3Systems root when undocked")
+		_assert_true(_shuttle_grid.get_parent() == _scene, "ShuttleGrid must reparent to the scene root when undocked")
 		_assert_true(bool(_shuttle_ctrl.call("is_rotational_correction_active")), "Expected RC active inside bay after undock")
 		_assert_true(bool(_debug_hud.call("is_combat_reticle_visible")), "Expected reticle visible in FREE_FLIGHT first-person")
 
@@ -849,8 +894,7 @@ func _step_check_vanity_camera_and_lockout() -> void:
 	_assert_true(bool(_shuttle_ctrl.call("is_rotational_correction_enabled")), "Expected RC enabled for docking return")
 	_dock_return_subphase = 0
 	_saw_docking_capture = false
-	_phase = 12
-	_phase_ticks = 0
+	_goto_phase(PHASE_DEPART)
 
 
 func _step_check_return_and_dock() -> void:
@@ -1073,7 +1117,394 @@ func _step_check_open_space_system_frame() -> void:
 	_assert_true(grid_id == "SystemFrame", "Expected open-space EVA transition to SystemFrame, got %s" % grid_id)
 	_assert_true(grav_g <= 1e-5, "Expected 0.00g in SystemFrame open-space EVA, got %.6fg" % grav_g)
 	print("[PASS] Phase 17: Open-space EVA SystemFrame 0.00g transition verified (grid=%s g=%.6fg)" % [grid_id, grav_g])
-	_phase = 17
+	_goto_phase(PHASE_EVA_REBASE)
+
+
+# --- Stage 4a phases -----------------------------------------------------------------------------
+
+
+func _sys() -> StarSystemModelScript:
+	return _shuttle_ctrl.get("star_system") as StarSystemModelScript
+
+
+func _cruise() -> RefCounted:
+	return _shuttle_ctrl.get("supercruise") as RefCounted
+
+
+func _ship_pos() -> Vector3dScript:
+	return _shuttle_ctrl.call("get_ship_system_position_d") as Vector3dScript
+
+
+func _is_cruising() -> bool:
+	return bool(_shuttle_ctrl.call("is_supercruising"))
+
+
+## Angular stick command turning the nose toward a SystemFrame direction.
+func _steer(dir_sys: Vector3) -> Vector3:
+	var orient: Basis = _shuttle_ctrl.get("flight_model").orientation
+	var d := orient.inverse() * dir_sys
+	if d.z > 0.0:
+		return Vector3(clampf(d.y * 4.0, -1.0, 1.0), -1.0 if d.x >= 0.0 else 1.0, 0.0)
+	return Vector3(clampf(d.y * 6.0, -1.0, 1.0), clampf(-d.x * 6.0, -1.0, 1.0), 0.0)
+
+
+func _dir_to(body_id: String) -> Vector3:
+	return _sys().get_position(body_id).sub(_ship_pos()).normalized().to_vector3()
+
+
+## Flies toward (or away from) a body for several sim steps per tick until `done` or the drive drops out.
+func _cruise_steps(dir_source: Callable, done: Callable) -> bool:
+	for _i in range(SIM_STEPS_PER_TICK):
+		if not _is_cruising() or bool(done.call()):
+			_shuttle_ctrl.call("set_test_flight_input", Vector3.ZERO, Vector3.ZERO)
+			return true
+		_shuttle_ctrl.call("set_test_flight_input", Vector3.ZERO, _steer(dir_source.call()))
+		_shuttle_ctrl.call("step_simulation", _last_delta)
+		_max_cruise_c = maxf(_max_cruise_c, float(_cruise().get("speed_mps")) / LIGHT_SPEED)
+		_saw_well_braking = _saw_well_braking or bool(_cruise().get("well_braking"))
+		var cruise := _cruise()
+		_assert_true(
+			float(cruise.get("speed_mps")) <= float(cruise.get("cap_mps")) * (1.0 + 1e-9) or not _is_cruising(),
+			"Cruise speed exceeds the gravity-well cap"
+		)
+		_assert_true(
+			(_shuttle_grid as Node3D).global_transform == Transform3D.IDENTITY,
+			"ShuttleGrid must stay pinned at the World3D origin in Supercruise"
+		)
+		_assert_true((_player.get_gravity_g() as Vector3).length() < 1e-6, "Supercruise interior must be 0.0g")
+		if not _failures.is_empty():
+			return true
+	return false
+
+
+func _hatch_console() -> Node:
+	return _shuttle_grid.get_node("ShuttleHull/Room_Airlock/AirlockHatchConsole")
+
+
+func _step_check_depart_mass_lock() -> void:
+	if _subphase == 0:
+		_assert_true(String(_player.call("get_seat_state_name")) == "SEATED", "Pilot must be seated to engage")
+		_press("toggle_supercruise")
+		_subphase = 1
+		_phase_ticks = 0
+		return
+	if _subphase == 1:
+		if _phase_ticks < 2:
+			return
+		_assert_true(not bool(_cruise().call("is_hatch_locked")), "Engage must be refused beside the station")
+		_assert_true(String(_debug_hud.call("get_supercruise_text")).contains("MASS LOCKED: Ring Station"), "HUD must show the mass lock: %s" % _debug_hud.call("get_supercruise_text"))
+		_assert_true(String(_debug_hud.call("get_system_frame_text")).contains("AU"), "HUD must show SystemFrame coordinates")
+		_assert_true(_sys().get_position("station").length() > 0.999 * StarSystemModelScript.AU_M, "Station must orbit at 1 AU")
+		_rebases_before = int(_shuttle_ctrl.get("instance_frame").rebase_count)
+		_subphase = 2
+		_phase_ticks = 0
+	for _i in range(SIM_STEPS_PER_TICK):
+		var away := -_dir_to("station")
+		var fwd: Vector3 = -_shuttle_ctrl.get("flight_model").orientation.z
+		var thrust := Vector3(0.0, 0.0, -1.0) if fwd.dot(away) > 0.9 else Vector3.ZERO
+		_shuttle_ctrl.call("set_test_flight_input", thrust, _steer(away))
+		_shuttle_ctrl.call("step_simulation", _last_delta)
+	if _sys().get_distance_to("station", _ship_pos()) > 2300.0:
+		_assert_true(int(_shuttle_ctrl.get("instance_frame").rebase_count) > _rebases_before, "Origin must rebase past 2000 m")
+		_assert_true((_station_grid as Node3D).visible, "StationGrid must still render at 2.3 km")
+		_shuttle_ctrl.call("set_test_flight_input", Vector3.ZERO, Vector3.ZERO)
+		print("[PASS] Phase S1: Mass lock refused engage; cleared station with LocalInstanceFrame rebase")
+		_press("toggle_supercruise")
+		_goto_phase(PHASE_CHARGE)
+	elif _phase_ticks > 400:
+		_fail("Shuttle did not clear the station mass lock")
+
+
+func _step_check_charge() -> void:
+	if _phase_ticks < 3:
+		return
+	if _phase_ticks == 3:
+		_assert_true(String(_cruise().call("get_state_name")) == "FSD CHARGING", "[B] must start charging: %s" % _cruise().get("last_message"))
+		_assert_true(not bool(_hatch_console().get("enabled")), "Hatch console must lock while charging")
+	for _i in range(SIM_STEPS_PER_TICK):
+		if _is_cruising():
+			break
+		_shuttle_ctrl.call("step_simulation", _last_delta)
+	if _is_cruising():
+		_assert_true(float(_shuttle_ctrl.get("max_frame_change_error_m")) < 1e-3, "Engage must be position-continuous")
+		_shuttle_ctrl.call("set_nav_target", "gas_giant")
+		_shuttle_ctrl.call("set_cruise_throttle", 1.0)
+		print("[PASS] Phase S2: FSD charged, hatch locked, entered Supercruise sub-light at %.1f km/s" % (float(_cruise().get("speed_mps")) / 1000.0))
+		_goto_phase(PHASE_TO_GIANT)
+	elif _phase_ticks > 120:
+		_fail("FSD never engaged: %s" % _cruise().get("last_message"))
+
+
+func _step_check_cruise_to_giant() -> void:
+	var arrived := func() -> bool: return _sys().get_distance_to("gas_giant", _ship_pos()) < 2.0e9
+	if not _cruise_steps(func() -> Vector3: return _dir_to("gas_giant"), arrived):
+		if _phase_ticks == 60:
+			_assert_true(bool(_shuttle_ctrl.call("is_station_parked")), "Distant StationGrid must be parked")
+			_assert_true(not (_station_grid as Node3D).visible, "Parked StationGrid must be hidden")
+			_assert_true((_station_grid as Node3D).position.length() < 3.0e5, "Parked StationGrid must keep small coordinates")
+			var vel_text := String(_debug_hud.call("get_velocity_text"))
+			_assert_true(vel_text.contains("m/s |") and vel_text.contains("km/s") and vel_text.ends_with("c"), "HUD cruise velocity units: %s" % vel_text)
+			_assert_true(String(_debug_hud.call("get_supercruise_text")).contains("Cap"), "HUD must show the gravity-well cap")
+			_assert_true(String(_debug_hud.call("get_nav_text")).contains("Boreas"), "HUD must show the nav target")
+			var nav := _mfd_text("CockpitNavMfdLabel")
+			_assert_true(nav.contains("SUPERCRUISE") and nav.contains("CAP") and nav.contains("SYS") and nav.contains("TGT Boreas"), "Nav MFD incomplete: %s" % nav)
+			_assert_true(String(_debug_hud.call("get_grid_text")) == "Grid ID: ShuttleGrid", "Grid ID must stay ShuttleGrid")
+			_assert_true(not bool(_shuttle_ctrl.call("toggle_supercruise")), "Drop must be refused at cruise speed")
+		elif _phase_ticks > 1500:
+			_fail("Never reached the gas giant (%s)" % _debug_hud.call("get_nav_text"))
+		return
+	_assert_true(_is_cruising(), "Dropped early en route to the gas giant: %s" % _cruise().get("soi_body_id"))
+	_assert_true(_max_cruise_c > 100.0, "Expected multi-c cruise, peak %.1f c" % _max_cruise_c)
+	_assert_true(_saw_well_braking, "Gravity well must brake the approach")
+	_assert_true(String(_cruise().get("soi_body_id")) == "gas_giant", "Must be in the gas giant SOI")
+	var view := _scene.get_node("CelestialView")
+	var proxy := view.call("get_proxy", "gas_giant") as Node3D
+	_assert_true(proxy.get_node_or_null("Ring") != null, "Gas giant must have a ring")
+	var cam := _player.get("camera_3d") as Camera3D
+	var drawn := proxy.global_basis.get_scale().x / proxy.global_position.distance_to(cam.global_position)
+	var real := 5.8e7 / _sys().get_distance_to("gas_giant", _ship_pos())
+	_assert_true(absf(drawn - real) < 0.02 * real, "Projected angular size %.5f vs %.5f" % [drawn, real])
+	print("[PASS] Phase S3: Crossed to ringed gas giant (peak %.1f c, well braking, station parked)" % _max_cruise_c)
+	_shuttle_ctrl.call("set_nav_target", "moon")
+	_goto_phase(PHASE_TO_MOON)
+
+
+func _step_check_cruise_to_moon() -> void:
+	if _subphase == 0:
+		var near := func() -> bool: return _sys().get_altitude("moon", _ship_pos()) < 2.5e5
+		if not _cruise_steps(func() -> Vector3: return _dir_to("moon"), near):
+			if _phase_ticks > 600:
+				_fail("Never reached the moon (%s)" % _debug_hud.call("get_nav_text"))
+			return
+		_assert_true(_is_cruising(), "Must still be cruising at 250 km altitude")
+		_assert_true(String(_cruise().get("soi_body_id")) == "moon", "Must be SOI-matched to the moon")
+		_assert_true(float(_cruise().call("get_soi_match_fraction")) == 1.0, "SOI velocity match must be complete")
+		_press("toggle_supercruise")
+		_subphase = 1
+		_phase_ticks = 0
+		return
+	if _phase_ticks < 4:
+		return
+	_assert_true(not _is_cruising(), "[B] must drop out of Supercruise: %s" % _cruise().get("last_message"))
+	_assert_true(int(_cruise().get("last_drop_event")) == 3, "Expected a clean manual drop, got %s" % _cruise().get("last_drop_event"))
+	_assert_true(float(_shuttle_ctrl.get("max_frame_change_error_m")) < 1e-3, "Drop must be position-continuous")
+	_assert_true(float(_shuttle_ctrl.call("get_speed_mps")) < 1e-3, "Must drop at rest in the co-moving orbit")
+	var frame: RefCounted = _shuttle_ctrl.get("instance_frame")
+	var v_orbit: float = frame.call("get_origin_velocity_d", _sys()).sub(_sys().get_velocity("moon")).length()
+	_assert_true(v_orbit > 1500.0 and v_orbit < 2200.0, "Expected a free-fall parking orbit, got %.1f m/s" % v_orbit)
+	_assert_true(String(_debug_hud.call("get_velocity_text")).begins_with("Local Velocity: 0.00 m/s ("), "HUD must return to m/s: %s" % _debug_hud.call("get_velocity_text"))
+	print("[PASS] Phase S4: Dropped to Normal Space %s above the moon, orbiting at %.0f m/s" % [
+		StarSystemModelScript.format_distance(_sys().get_altitude("moon", _ship_pos())), v_orbit
+	])
+	_goto_phase(PHASE_ORBIT_WALK)
+
+
+func _step_check_orbit_walk() -> void:
+	var grid := _shuttle_grid as Node3D
+	match _subphase:
+		0:
+			# Coast at ~100 m/s so the origin keeps rebasing while the player walks.
+			_shuttle_ctrl.call("set_test_flight_input", Vector3(0.0, 0.0, -1.0), _steer(-_dir_to("moon")))
+			if float(_shuttle_ctrl.call("get_speed_mps")) < 100.0:
+				if _phase_ticks > 600:
+					_fail("Never reached orbital coast speed")
+				return
+			_shuttle_ctrl.call("toggle_flight_assist")
+			_shuttle_ctrl.call("set_test_flight_input", Vector3.ZERO, Vector3.ZERO)
+			_assert_true(bool(_player.call("exit_pilot_seat")), "exit_pilot_seat() failed in orbit")
+			_rebases_before = int(_shuttle_ctrl.get("instance_frame").rebase_count)
+			_subphase = 1
+			_phase_ticks = 0
+		1:
+			if String(_player.call("get_seat_state_name")) != "STANDING":
+				return
+			_press("toggle_mag_boots")
+			_subphase = 2
+			_phase_ticks = 0
+		2:
+			if _phase_ticks < 60:
+				return
+			_assert_true(bool(_player.call("is_mag_boots_latched")), "Mag-Boots must latch in orbit")
+			_assert_true((_player.call("get_gravity_g") as Vector3).length() < 1e-6, "Coasting orbit interior must be 0.0g")
+			_assert_true(String(_debug_hud.call("get_system_frame_text")).contains("AU"), "HUD SystemFrame row while standing")
+			_orbit_ref_local = grid.to_local(_player.global_position)
+			_max_orbit_drift = 0.0
+			_subphase = 3
+			_phase_ticks = 0
+		3:
+			for _i in range(SIM_STEPS_PER_TICK):
+				_shuttle_ctrl.call("step_simulation", _last_delta)
+			_max_orbit_drift = maxf(_max_orbit_drift, grid.to_local(_player.global_position).distance_to(_orbit_ref_local))
+			_assert_true(grid.global_transform == Transform3D.IDENTITY, "ShuttleGrid must not move in World3D")
+			if _phase_ticks < 240:
+				return
+			var rebases := int(_shuttle_ctrl.get("instance_frame").rebase_count) - _rebases_before
+			_assert_true(rebases >= 1, "Expected origin rebases during the orbital coast")
+			_assert_true(_max_orbit_drift < 1e-3, "Standing jitter %.6f m >= 1e-3 m" % _max_orbit_drift)
+			_assert_true(float(_shuttle_ctrl.get("max_frame_change_error_m")) < 1e-3, "Rebases must be position-continuous")
+			var cam := _player.get("camera_3d") as Camera3D
+			var world_sys: Vector3dScript = _shuttle_ctrl.call("world_to_system_d", cam.global_position)
+			_assert_true(absf(world_sys.distance_to(_ship_pos()) - cam.global_position.length()) < 1e-3, "world_to_system_d must hold 1 mm at 2.5 AU")
+			print("[PASS] Phase S5a: Stood 240 frames in orbit across %d rebases (max drift %.7f m, frame error %.7f m)" % [
+				rebases, _max_orbit_drift, float(_shuttle_ctrl.get("max_frame_change_error_m"))
+			])
+			_subphase = 4
+			_phase_ticks = 0
+		4:
+			if _drive_player_to_z(1.75):
+				_assert_true(bool(_player.call("is_mag_boots_latched")), "Mag-Boots must hold while walking in orbit")
+				_assert_true(String(_player.call("get_active_grid_id")) == "ShuttleGrid", "Must remain in ShuttleGrid")
+				_subphase = 5
+		5:
+			if _drive_player_to_z(-6.1):
+				_assert_true(bool(_player.call("enter_pilot_seat")), "enter_pilot_seat() failed in orbit")
+				_subphase = 6
+				_phase_ticks = 0
+		6:
+			if String(_player.call("get_seat_state_name")) != "SEATED":
+				if _phase_ticks > 60:
+					_fail("Orbit seat entry timed out")
+				return
+			_shuttle_ctrl.call("toggle_flight_assist")
+			print("[PASS] Phase S5b: Walked cockpit -> Engineering -> cockpit in lunar orbit")
+			_shuttle_ctrl.call("set_nav_target", "station")
+			_goto_phase(PHASE_LEAVE_MOON)
+
+
+func _step_check_leave_moon() -> void:
+	if _subphase == 0:
+		for _i in range(SIM_STEPS_PER_TICK):
+			_shuttle_ctrl.call("set_test_flight_input", Vector3.ZERO, _steer(-_dir_to("moon")))
+			_shuttle_ctrl.call("step_simulation", _last_delta)
+		var fwd: Vector3 = -_shuttle_ctrl.get("flight_model").orientation.z
+		if fwd.dot(-_dir_to("moon")) > 0.98 and String(_cruise().call("get_state_name")) == "NORMAL SPACE":
+			_press("toggle_supercruise")
+			_subphase = 1
+			_phase_ticks = 0
+		elif _phase_ticks > 200:
+			_fail("Could not line up the lunar departure")
+		return
+	if not _is_cruising():
+		if _phase_ticks > 3:
+			for _i in range(SIM_STEPS_PER_TICK):
+				if not _is_cruising():
+					_shuttle_ctrl.call("set_test_flight_input", Vector3.ZERO, _steer(-_dir_to("moon")))
+					_shuttle_ctrl.call("step_simulation", _last_delta)
+		if _phase_ticks > 120:
+			_fail("Lunar departure never engaged: %s" % _cruise().get("last_message"))
+		return
+	_shuttle_ctrl.call("set_cruise_throttle", 1.0)
+	var clear := func() -> bool: return _sys().get_altitude("moon", _ship_pos()) > 5.0e6
+	if _cruise_steps(func() -> Vector3: return -_dir_to("moon"), clear):
+		_assert_true(_is_cruising(), "Dropped while leaving the moon")
+		_goto_phase(PHASE_TO_STATION)
+
+
+func _step_check_cruise_to_station() -> void:
+	# Press [B] on the first tick inside range, then keep cruising normally until the key is read.
+	var in_range := func() -> bool: return not String(_cruise().call("find_drop_assist", _sys())).is_empty()
+	if _subphase == 0 and _is_cruising():
+		if _cruise_steps(func() -> Vector3: return _dir_to("station"), in_range) and not _pressed_actions.has("toggle_supercruise"):
+			_assert_true(String(_shuttle_ctrl.call("get_supercruise_text")).contains("STATION DROP [B]"), "HUD must offer the station drop")
+			_press("toggle_supercruise")
+		if _phase_ticks == 30:
+			_assert_true(is_finite(float(_shuttle_ctrl.call("get_nav_eta_s"))), "ETA must be live in cruise")
+			_assert_true(String(_debug_hud.call("get_nav_text")).contains("ETA ") and not String(_debug_hud.call("get_nav_text")).contains("--"), "HUD must show the ETA: %s" % _debug_hud.call("get_nav_text"))
+			_assert_true(_mfd_text("CockpitNavMfdLabel").contains("ETA"), "Nav MFD must show the ETA")
+		if _phase_ticks > 1500:
+			_fail("Never returned to the station (%s)" % _debug_hud.call("get_nav_text"))
+		return
+	if _subphase == 0:
+		# Dropped by key well short of the station: the assisted glide must take over without a jump.
+		_assert_true(String(_cruise().call("get_state_name")) == "STATION APPROACH", "Expected the assisted glide, got %s" % _cruise().call("get_state_name"))
+		_assert_true(not bool(_hatch_console().get("enabled")), "Hatch must stay locked during the glide")
+		_subphase = 1
+		_phase_ticks = 0
+		return
+	if bool(_shuttle_ctrl.call("is_station_glide")):
+		_assert_true((_shuttle_grid as Node3D).global_transform == Transform3D.IDENTITY, "Glide must not move ShuttleGrid in World3D")
+		_assert_true((_player.call("get_gravity_g") as Vector3).length() < 1e-6, "Glide interior must be 0.0g")
+		if _phase_ticks > 300:
+			_fail("Station glide never finished")
+		return
+	var pos: Vector3 = _shuttle_ctrl.get("flight_model").position_d.to_local_vector3(_shuttle_ctrl.get("station_origin_d"))
+	_assert_true(pos.distance_to(Vector3(0.0, 0.0, 1000.0)) < 1e-2, "Glide must end 1 km off the slot, got %s" % str(pos))
+	_assert_true(float(_shuttle_ctrl.call("get_speed_mps")) < 1e-3, "Glide must end at rest")
+	_assert_true((_station_grid as Node3D).visible and not bool(_shuttle_ctrl.call("is_station_parked")), "StationGrid must be restored on arrival")
+	_assert_true((_station_grid as Node3D).global_position.distance_to(Vector3(0.0, 0.0, -1000.0)) < 0.1, "Station must be dead ahead, got %s" % str((_station_grid as Node3D).global_position))
+	_assert_true(float(_shuttle_ctrl.get("max_frame_change_error_m")) < 1e-3, "Arrival must be position-continuous")
+	print("[PASS] Phase S6: Station drop glided to 1 km off the docking slot, facing it")
+	_goto_phase(PHASE_APPROACH)
+
+
+## Flies around the ring in non-rotating station axes to the mouth of the docking slot.
+func _step_check_station_approach() -> void:
+	for _i in range(SIM_STEPS_PER_TICK):
+		var fm: RefCounted = _shuttle_ctrl.get("flight_model")
+		var pos: Vector3 = fm.position_d.to_local_vector3(_shuttle_ctrl.get("station_origin_d"))
+		var radial := Vector3(pos.x, pos.y, 0.0)
+		var out := radial.normalized() if radial.length() > 1.0 else Vector3.RIGHT
+		# Latched waypoints: clear the ring, climb above the hub, center on the axis, descend to the slot.
+		var waypoints: Array[Vector3] = [
+			out * 900.0 + Vector3(0.0, 0.0, pos.z),
+			out * 900.0 + Vector3(0.0, 0.0, 300.0),
+			Vector3(0.0, 0.0, 300.0),
+			Vector3(0.0, 0.0, 80.0),
+		]
+		var tolerances := [60.0, 40.0, 0.5, 0.5]
+		var err := waypoints[_subphase] - pos
+		if err.length() < float(tolerances[_subphase]):
+			_subphase += 1
+			if _subphase == waypoints.size():
+				_shuttle_ctrl.call("set_test_flight_input", Vector3.ZERO, Vector3.ZERO)
+				print("[PASS] Phase S7: Flew arrival point -> docking slot mouth")
+				_dock_return_subphase = 0
+				_saw_docking_capture = false
+				_goto_phase(12)
+				return
+			continue
+		var v_body: Vector3 = fm.orientation.inverse() * (err.normalized() * minf(err.length() * 0.8, 110.0))
+		var lin := Vector3(v_body.x / 35.0, v_body.y / 35.0, v_body.z / (120.0 if v_body.z < 0.0 else 45.0))
+		# Scale uniformly so saturating one axis does not bend the flight path.
+		lin /= maxf(1.0, maxf(absf(lin.x), maxf(absf(lin.y), absf(lin.z))))
+		_shuttle_ctrl.call("set_test_flight_input", lin, _steer(err.normalized()) if err.length() > 60.0 else Vector3.ZERO)
+		_shuttle_ctrl.call("step_simulation", _last_delta)
+	if _phase_ticks > 1500:
+		_fail("Station approach timed out at %s" % str(_shuttle_ctrl.call("get_shuttle_pos_in_station")))
+
+
+func _step_check_eva_rebase() -> void:
+	var system_grid := _scene.get_node("SystemFrame") as Node3D
+	var station := _station_grid as Node3D
+	if _subphase == 0:
+		_assert_true((_shuttle_ctrl.get("world_offset") as Vector3) == Vector3.ZERO, "World origin must be centered")
+		_player.call("teleport_for_test_in_grid", "SystemFrame", Vector3(0.0, 0.0, 2100.0), Vector3(0.0, 0.0, 3.0), true)
+		_subphase = 1
+		_phase_ticks = 0
+		return
+	if _subphase == 1:
+		if _phase_ticks < 4:
+			return
+		_assert_true(int(_shuttle_ctrl.get("world_rebase_count")) == 1, "EVA past 2000 m must re-center World3D exactly once")
+		_assert_true(_player.global_position.length() < 5.0, "Player must be near the World3D origin, got %s" % str(_player.global_position))
+		# Only the EVA suit's own damping may change the velocity; the re-center itself must not.
+		var damped := 3.0 * exp(-PlayerLocomotionModelScript.EVA_DAMPING_RATE * _last_delta * _phase_ticks)
+		_assert_true(absf(_player.velocity.z - damped) < 1e-3, "Re-centering must preserve EVA velocity, got %s" % str(_player.velocity))
+		var local_z := system_grid.to_local(_player.global_position).z
+		_assert_true(absf(local_z - (2100.0 + 3.0 * _last_delta * _phase_ticks)) < 0.11, "SystemFrame position must be continuous, got %.4f" % local_z)
+		_assert_true(absf(station.global_position.distance_to(_player.global_position) - local_z) < 1e-2, "StationGrid must shift with the player")
+		_player.call("teleport_for_test_in_grid", "SystemFrame", Vector3(0.0, 0.0, 1400.0), Vector3.ZERO, true)
+		_subphase = 2
+		_phase_ticks = 0
+		return
+	if _phase_ticks < 4:
+		return
+	_assert_true((_shuttle_ctrl.get("world_offset") as Vector3) == Vector3.ZERO, "World origin must restore near the station")
+	_assert_true(station.global_transform == Transform3D.IDENTITY, "StationGrid must return to identity")
+	_assert_true(absf(_player.global_position.z - 1400.0) < 1e-2, "Player position must be continuous, got %s" % str(_player.global_position))
+	_assert_true(bool(_spoke_tram.get("sync_to_physics")), "SpokeTram sync must be restored")
+	print("[PASS] Phase S8: EVA floating-origin re-centering out and back verified")
+	_phase = PHASE_DONE
 
 
 ## Diegetic readouts must fit their mounting surface and not overlap one another.
@@ -1085,6 +1516,7 @@ func _verify_stage3_display_layout(panel: Label3D) -> void:
 		"CockpitSysMfdLabel",
 		"CockpitPowerMfdLabel",
 		"CockpitThermalMfdLabel",
+		"CockpitNavMfdLabel",
 	]:
 		var label := _shuttle_grid.get_node_or_null("ShuttleHull/Room_Cockpit/%s" % label_name) as Label3D
 		_assert_true(label != null, "Missing %s" % label_name)
@@ -1093,7 +1525,7 @@ func _verify_stage3_display_layout(panel: Label3D) -> void:
 			var box: AABB = boxes[label_name]
 			_assert_true(box.position.x > -2.5 and box.end.x < 2.5, "%s clips the cockpit wall: %s" % [label_name, str(box)])
 			_assert_true(box.end.y < 1.0, "%s reaches the canopy roof: %s" % [label_name, str(box)])
-	for stage3_name in ["CockpitPowerMfdLabel", "CockpitThermalMfdLabel"]:
+	for stage3_name in ["CockpitPowerMfdLabel", "CockpitThermalMfdLabel", "CockpitNavMfdLabel"]:
 		for other_name in boxes:
 			if other_name != stage3_name:
 				_assert_true(not (boxes[stage3_name] as AABB).intersects(boxes[other_name]), "%s overlaps %s" % [stage3_name, other_name])
@@ -1273,7 +1705,7 @@ func _finish_and_quit(code: int) -> void:
 			printerr("[FAIL] %s" % msg)
 		code = 1
 	else:
-		print("[PASS] Stage 3 scene verification passed with 0 errors.")
+		print("[PASS] Stage 4a scene verification passed with 0 errors.")
 
 	if _scene != null and is_instance_valid(_scene):
 		_scene.free()
