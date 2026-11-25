@@ -1,6 +1,6 @@
 # Future Roadmap: Project Aether (Post-Vertical-Slice Milestones)
 
-This document holds milestones and endgame systems deferred beyond the completed Stages 1–4b vertical slice and the active Stage 5 milestone in [SPEC.md](SPEC.md). None of the features below are active deliverables until they are promoted into `SPEC.md`; Stage 6 and later MUST NOT start until Stage 5 passes its headless unit checks, scene checks, and play-test per `AGENTS.md` Gate Discipline.
+This document holds milestones and endgame systems deferred beyond the completed Stages 1–5 and the active Stage 6 milestone in [SPEC.md](SPEC.md). None of the features below are active deliverables until they are promoted into `SPEC.md`; Stage 7 and later MUST NOT start until Stage 6 passes its headless unit and scene checks per `AGENTS.md` Gate Discipline.
 
 ## Deferred Vertical-Slice Mechanics (Post-Stage-4)
 
@@ -8,16 +8,6 @@ This document holds milestones and endgame systems deferred beyond the completed
 - **Auto-Docking Autopilot:** A docking computer that flies the shuttle into the rotating station bay and onto its pad. It must be a distinct mode that owns the controls while engaged, rather than a second stabilization layer competing with Flight Assist. (Stage 3's Drift Hold / Attitude Hold autopilot was prototyped and removed for that reason; Flight Assist alone governs an unattended ship.)
 - **Coupled Atmosphere, Fire & Suction Hazards:** Multi-compartment ship O2 tracking, electrical/coolant fires depleting cabin O2 and escalating hull heat, directional hull-breach vacuum suction forces on unlatched crew, and helmet O2 depletion timers.
 - **Expanded Cockpit & Visor Presentation:** Full cockpit scanner globes, target holo-displays, canopy projectors, comms/navigation MFD menus, visor breach distortion/frost/crack shaders, depressurization audio cues, and decorative station observation lounges / animated cargo docks.
-
-## Stage 6: Core Sandbox Careers
-
-*(Before implementation, split Stage 6 into dedicated sub-plans per career vertical.)*
-
-- **Combat, Piracy & Zero-G EVA Ship Boarding:** Bounty hunting, conflict zones, cargo-hatch breaking, disabling drives/power plants on crippled ships, breaching enemy airlocks via EVA, and fighting through enemy ship grids to commandeer cargo or data cores.
-- **3-Tier Asteroid Mining & Refinery:** Surface Laser Mining (thermal abrasion), Sub-Surface Displacement (timed drill missiles), and Deep-Core Seismic Cracking (scanning fissures, planting timed charges within optimal yield band, fracturing asteroids, and collecting cores via Prospector and Collector Limpets—expendable autonomous utility drones—feeding an onboard physical Refinery).
-- **Exploration (FSS / DSS + On-Foot Exobiology):** Full Spectrum System (FSS) scanner signal triangulation, Detailed Surface Scanner (DSS) probe mapping of planetary hotspots, and On-Foot Exobiology genetic sampling across planetary biomes.
-- **Trading, Smuggling & Physicalized Outfitting:** Dynamic commodity markets and player credits, smuggling contraband via low-signature / Silent Running approaches through station docking slots before security scans complete, and station concourse outfitting reflected physically inside Engineering.
-- **Exit Criteria:** Gate passes when headless economy, refinery, FSS/DSS, exobiology, boarding-state, and mining yield unit tests pass; Stage 6 greybox `.tscn` scenes instantiate with zero script or load errors; and all four Debug HUD fields update across career grids.
 
 ## Stage 7: Offline BGS, Multi-Ship Roster, NPC Crew & Polish Pass
 

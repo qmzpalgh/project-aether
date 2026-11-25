@@ -13,6 +13,7 @@ const SHELL_RATIO := 0.75
 ## Innermost shell shared by the fourth-nearest and farther bodies.
 const FAR_GROUP_M := 155000.0
 const MIN_ANGULAR_RADIUS := 0.0012
+const SITE_PROXY_MIN_M := 50000.0
 const STAR_FIELD_RADIUS_M := 250000.0
 const STAR_FIELD_COUNT := 600
 ## far / near stays near 4e6: beyond that the float32 far frustum plane degenerates.
@@ -99,6 +100,9 @@ func update_view(
 		var proxy: Node3D = _proxies[id]
 		proxy.global_transform = Transform3D(sky_basis.scaled_local(Vector3.ONE * drawn), world_pos)
 		proxy.visible = id != StarSystemModelScript.STATION or show_station_proxy
+		if body.kind == "site":
+			# Real site objects take over once the ship arrives.
+			proxy.visible = distance > SITE_PROXY_MIN_M
 
 		var marker: Label3D = _markers[id]
 		marker.visible = show_markers

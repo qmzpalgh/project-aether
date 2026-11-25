@@ -215,3 +215,115 @@ func place_in_cruise(body_id: String, dir_sys: Vector3, distance_m: float) -> vo
 	fm().reset_state(Vector3dScript.zero(), fm().orientation)
 	ship.call("_anchor_instance_to_cruise")
 	sim(2)
+
+
+## Re-homes the ship into another system through the same swap the hyperspace tunnel uses.
+func warp_to(index: int) -> void:
+	if bool(ship.call("is_surface_glide")):
+		ship.get("supercruise").abort_surface_glide(sys())
+	if not bool(ship.call("is_supercruising")):
+		ship.get("supercruise").begin_cruise(sys(), ship_pos(), Vector3dScript.zero())
+	ship.get("galaxy").clear_route()
+	if int(ship.get("galaxy").current_index) != index:
+		ship.call("_swap_system", index)
+	sim(3)
+	await wait(2)
+
+
+## Drops out at a site or station through the assisted glide.
+func drop_at(body_id: String) -> void:
+	var body := sys().get_body(body_id)
+	place_in_cruise(body_id, Vector3(0.1, 0.15, 1.0), body.drop_assist_range_m * 0.5)
+	check(bool(ship.call("toggle_supercruise")), "assisted drop refused: %s" % ship.get("supercruise").last_message)
+	for _t in range(120):
+		sim(8)
+		if not bool(ship.call("is_fsd_moving")):
+			break
+		await wait(1)
+	release_stick()
+	sim(10)
+	await wait(2)
+	check(not bool(ship.call("is_fsd_moving")), "glide to %s never finished" % body_id)
+	check(sys().get_distance_to(body_id, ship_pos()) < 1200.0, "must arrive 1 km from %s" % body_id)
+
+
+## Docks from the station approach point: matches the pad pose, then uses the real capture.
+func dock_here() -> void:
+	var dc: RefCounted = ship.get("docking_controller")
+	var angle := float(ship.get("station_angle_rad"))
+	var frame: RefCounted = ship.get("station_frame")
+	var origin: Vector3dScript = ship.get("station_origin_d")
+	var pose: RefCounted = dc.compute_undock_handoff(
+		origin, frame, angle, dc.pad_local_position + Vector3(0.0, 0.4, 0.3), dc.pad_local_basis
+	)
+	fm().reset_state(pose.position_d, pose.orientation, pose.linear_velocity_sys, pose.angular_velocity_body)
+	check(bool(ship.call("request_dock")), "dock refused")
+	sim(60)
+	await wait(2)
+	check(bool(ship.call("is_docked")), "docking capture failed")
+
+
+## Dead-stops the ship and flies it to a point given in its instance frame.
+func fly_ship_to(target: Callable, tolerance_m: float, max_ticks: int = 900) -> bool:
+	for _t in range(max_ticks):
+		for _i in range(6):
+			var err: Vector3 = target.call()
+			var v := err.normalized() * minf(err.length() * 0.5, 60.0)
+			var body: Vector3 = (fm().orientation as Basis).inverse() * v
+			var lin := Vector3(body.x / 35.0, body.y / 35.0, body.z / (120.0 if body.z < 0.0 else 45.0))
+			lin /= maxf(1.0, maxf(absf(lin.x), maxf(absf(lin.y), absf(lin.z))))
+			ship.call("set_test_flight_input", lin, Vector3.ZERO)
+			ship.call("step_simulation", dt)
+		if (target.call() as Vector3).length() < tolerance_m:
+			release_stick()
+			sim(240)
+			return true
+		await wait(1)
+	release_stick()
+	check(false, "ship never reached its waypoint")
+	return false
+
+
+## Points the first-person camera at a World3D point.
+func look_at_point(point: Vector3, up: Vector3) -> void:
+	player.get("camera_pivot").rotation = Vector3.ZERO
+	for _i in range(3):
+		var cam: Camera3D = player.get("camera_3d")
+		var dir := (point - cam.global_position).normalized()
+		var ref := up if absf(dir.dot(up)) < 0.98 else up.cross(Vector3(0.3, 0.8, 0.5)).normalized()
+		player.global_basis = Basis.looking_at(dir, ref)
+		player.force_update_transform()
+	await wait(2)
+
+
+## Floats the EVA player through points expressed in a grid node's local space using real thrusters.
+func eva_to(node: Node3D, points: Array, tolerance_m: float = 0.3) -> bool:
+	for p: Vector3 in points:
+		var reached := false
+		for _t in range(1500):
+			var target := node.to_global(p)
+			var to := target - player.global_position
+			if to.length() < tolerance_m and player.velocity.length() < 0.5:
+				reached = true
+				break
+			var up := node.global_basis.y
+			var dir := to.normalized()
+			player.get("camera_pivot").rotation = Vector3.ZERO
+			if absf(dir.dot(up)) > 0.95:
+				up = node.global_basis.z
+			player.global_basis = Basis.looking_at(dir, up)
+			# Thrust while the suit's damping would not already coast that far.
+			if to.length() > player.velocity.dot(dir) / 1.2 + 0.05:
+				Input.action_press("move_forward")
+			else:
+				Input.action_release("move_forward")
+			await wait(1)
+			if failed():
+				break
+		Input.action_release("move_forward")
+		if failed():
+			return false
+		if not reached:
+			check(false, "EVA stalled short of %s at %s in %s" % [str(p), str(node.to_local(player.global_position)), node.name])
+			return false
+	return true

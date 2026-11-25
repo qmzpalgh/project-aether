@@ -1,4 +1,4 @@
-# Game Specification: Project Aether — Vertical Slice (Stages 1–4b, Complete) & Stage 5 (Active)
+# Game Specification: Project Aether — Stages 1–5 (Complete) & Stage 6 (Active)
 
 ## Problem Statement
 
@@ -6,18 +6,18 @@ Project Aether aims to deliver a single-player space simulation in Godot 4.7 whe
 
 ## Goals & Non-Goals
 
-- **Active Milestone:** Stage 5 (Galaxy Map, Hyperspace & Procedural Stellar Forge). Stages 1–4b are complete and serve as the regression baseline.
-- **Goals:** 3D Galaxy Map, procedural 50-star Stellar Forge cluster, continuous Hyperspace jumps, and stellar corona Fuel Scooping (Stage 5), built on the single-player offline vertical slice across Stages 1–4b; continuous first-person traversal across a rotating ring station (`StationGrid`), greybox shuttle (`ShuttleGrid`), zero-G EVA, `0.3g` moon (`PlanetGrid`), and deployable SRV (`SRVGrid`); 64-bit star-system positioning (`Vector3d`) narrowed to floating-origin `Vector3`; deterministic headless `RefCounted` simulation cores in `src/core/`; greybox-first milestone gates (`AGENTS.md`).
-- **Non-Goals:** Networked multiplayer, MMO persistence, or client-server replication (all crew/multicrew concepts are NPC-only); third-person combat aiming; custom C++ or double-precision Godot engine forks prior to measured profiling bottlenecks; atmospheric aerodynamic lift or drag modeling; Stage 6+ milestones and endgame systems (tracked in [ROADMAP.md](ROADMAP.md)).
+- **Active Milestone:** Stage 6 (Core Sandbox Careers). Stages 1–5 are complete and serve as the regression baseline.
+- **Goals:** Four sandbox careers (Combat / Piracy / EVA Boarding, Mining, Exploration, Trading / Outfitting) (Stage 6); 3D Galaxy Map, procedural 50-star Stellar Forge cluster, continuous Hyperspace jumps, and stellar corona Fuel Scooping (Stage 5), built on the single-player offline vertical slice across Stages 1–4b; continuous first-person traversal across a rotating ring station (`StationGrid`), greybox shuttle (`ShuttleGrid`), zero-G EVA, `0.3g` moon (`PlanetGrid`), and deployable SRV (`SRVGrid`); 64-bit star-system positioning (`Vector3d`) narrowed to floating-origin `Vector3`; deterministic headless `RefCounted` simulation cores in `src/core/`; greybox-first milestone gates (`AGENTS.md`).
+- **Non-Goals:** Networked multiplayer, MMO persistence, or client-server replication (all crew/multicrew concepts are NPC-only); third-person combat aiming; custom C++ or double-precision Godot engine forks prior to measured profiling bottlenecks; atmospheric aerodynamic lift or drag modeling; Stage 7+ milestones and endgame systems (tracked in [ROADMAP.md](ROADMAP.md)).
 
 ## Proposed Architecture
 
 Follows the workspace invariants in `AGENTS.md` (first-person default perspective, 64-bit `src/core/math/` math, nested local physics grids, Stages 1–6 greybox geometry and materials, Swarm Role Split, and Debug HUD overlay).
 
-- **Implemented Repository Baseline:** Stages 1–4b are implemented on `project.godot` (Godot 4.7 `Forward Plus`, `config_version=5`, `3d/default_gravity=0.0`, `Jolt`) with main scene `scenes/stage4b_surface.tscn`, headless simulation in `src/core/`, Godot integration in `src/physics/`, `src/entities/`, and `src/ui/`, and the headless test harness (`tests/run_tests.gd`, `tests/verify_scene.gd`).
+- **Implemented Repository Baseline:** Stages 1–5 are implemented on `project.godot` (Godot 4.7 `Forward Plus`, `config_version=5`, `3d/default_gravity=0.0`, `Jolt`) with main scene `scenes/stage5_galaxy.tscn`, headless simulation in `src/core/`, Godot integration in `src/physics/`, `src/entities/`, and `src/ui/`, and the headless test harness (`tests/run_tests.gd`, `tests/verify_scene.gd`).
 - **Target Precision & Physics Backend:** Standard Godot builds MUST operate in 32-bit `Vector3` for `Node3D` transforms using `Jolt` as the single 3D physics backend (configured in `project.godot` starting Stage 1). All star-system and orbital positions MUST use 64-bit `float` precision via `Vector3d` and grid-relative conversions prior to narrowing into local 32-bit `Vector3`.
 - **Headless Simulation Separation (`src/core/`):** Pure simulation math, Keplerian orbital rails, 6-DoF flight control laws, scalar power/thermal loops, and localized module repair state machines MUST reside in `src/core/` as `RefCounted` scripts with zero `SceneTree` dependencies, publishing immutable state snapshots to scene controllers.
-- **Godot Integration & Greybox Mandate (`src/physics/`, `src/entities/`, `src/ui/`, `scenes/`):** Stages 1 through 5 MUST use primitive `CSGBox3D`, `CSGCylinder3D`, and `MeshInstance3D` geometry with color-coded `StandardMaterial3D` debug materials (`Orange` = Zero-G, `Blue` = Gravity-Active Surfaces (Centrifugal, Planetary, or Linear Thrust), `Green` = Interactive). `CSG` collision shapes are restricted to static greybox geometry; dynamic rigid bodies (shuttle, SRV) MUST use primitive `CollisionShape3D` compounds (`BoxShape3D`, `CylinderShape3D`, `SphereShape3D`, `ConvexPolygonShape3D`).
+- **Godot Integration & Greybox Mandate (`src/physics/`, `src/entities/`, `src/ui/`, `scenes/`):** Stages 1 through 6 MUST use primitive `CSGBox3D`, `CSGCylinder3D`, and `MeshInstance3D` geometry with color-coded `StandardMaterial3D` debug materials (`Orange` = Zero-G, `Blue` = Gravity-Active Surfaces (Centrifugal, Planetary, or Linear Thrust), `Green` = Interactive). `CSG` collision shapes are restricted to static greybox geometry; dynamic rigid bodies (shuttle, SRV) MUST use primitive `CollisionShape3D` compounds (`BoxShape3D`, `CylinderShape3D`, `SphereShape3D`, `ConvexPolygonShape3D`).
 - **Debug HUD Contract (`CanvasLayer`):** Every playable stage MUST render a persistent `CanvasLayer` telemetry overlay displaying Current Physics Grid ID (`StationGrid`, `ShuttleGrid`, `PlanetGrid`, `SRVGrid`, or `SystemFrame`), Local Gravity Vector (`g`), Local Velocity (`m/s` in Normal Space; `m/s` alongside `km/s` or `c` in Supercruise), and Ship Heat (`%`, displaying `N/A` or `0.0%` when unboarded or prior to Stage 3).
 - **Test & Verification Harness (`tests/`):** Unit tests MUST reside under `res://tests/**/test_*.gd`, extend `AetherTestCase` via cold-cache paths (`extends "res://tests/test_case.gd"` and `preload(...)` as in `tests/test_sanity.gd`), execute at least one assertion per `test_*` method without triggering `push_error()`, and pass via `godot --headless --path . -s res://tests/run_tests.gd` (with optional `-- --filter=<substring>` and regression runs including `tests/test_sanity.gd`). Because `tests/run_tests.gd` runs inside `SceneTree._init()` without instantiating `.tscn` files, every stage verification MUST also run a headless scene-instantiation check (`tests/verify_scene.gd`) confirming the target `.tscn` instantiates and steps with zero script errors.
 
@@ -102,15 +102,15 @@ Follows the workspace invariants in `AGENTS.md` (first-person default perspectiv
 - **Supercruise Velocity Scale (`0.1c` to `>2000c`):** Frame displacements up to `~10^10 m` per 60 Hz tick tunnel past 32-bit colliders. Mitigate by executing Supercruise as 64-bit analytical kinematics outside 32-bit GodotPhysics with Orbital SOI velocity matching on drop.
 - **Shuttle Geometry Churn Across Stages 1–4b:** Adding Cockpit, Engineering, Cargo, Airlock, and SRV Bay incrementally risks breaking earlier scenes. Mitigate via the fixed canonical shuttle footprint established in Stage 1.
 
-## Future Roadmap (Deferred Past Stage 5)
+## Future Roadmap (Deferred Past Stage 6)
 
-All milestones and mechanics past Stage 5 are intentionally excluded from this specification and tracked in [ROADMAP.md](ROADMAP.md): `SCO` overdrive, coupled interior O2/fire thermodynamics and directional hull-breach vacuum suction, visor breach visual shaders, depressurization audio cues, expanded scanner/holo/comms MFDs, Sandbox Careers (EVA boarding, 3-tier mining with Limpets, FSS/DSS, Exobiology, Trading/Outfitting), Offline BGS, multi-ship rosters, NPC Crew, modular fleet expansion, Engineering workshops, hostile alien encounters, station variants, Fleet Carriers, planetary colonization, and Stage 7 PBR/audio polish.
+All milestones and mechanics past Stage 6 are intentionally excluded from this specification and tracked in [ROADMAP.md](ROADMAP.md): `SCO` overdrive, coupled interior O2/fire thermodynamics and directional hull-breach vacuum suction, visor breach visual shaders, depressurization audio cues, expanded scanner/holo/comms MFDs, Offline BGS, multi-ship rosters, NPC Crew, modular fleet expansion, Engineering workshops, hostile alien encounters, station variants, Fleet Carriers, planetary colonization, and Stage 7 PBR/audio polish.
 
-## Minimum Playable Milestone Gates (Stages 1–5)
+## Minimum Playable Milestone Gates (Stages 1–6)
 
 ### Pre-Stage Implementation & Verification Contract
 
-In strict compliance with `AGENTS.md` Gate Discipline (implementing one stage at a time), BEFORE writing code for Stage `N`, author a dedicated Zero-Decision stage plan at `docs/plans/stage_<N>_plan.md` (for the active gate, `docs/plans/stage_5_plan.md`) specifying:
+In strict compliance with `AGENTS.md` Gate Discipline (implementing one stage at a time), BEFORE writing code for Stage `N`, author a dedicated Zero-Decision stage plan at `docs/plans/stage_<N>_plan.md` (for the active gate, `docs/plans/stage_6_plan.md`) specifying:
 
 - **Target Scope & File Boundary:** Explicit `Create`, `Modify`, and `Delete` repository-relative file manifests partitioned by `AGENTS.md` Swarm Role Split (`src/core/` + `tests/` vs. `src/physics/` + `scenes/` + `src/ui/` + `project.godot`).
 - **`project.godot` Wiring:** `application/run/main_scene`, `Jolt` physics engine binding (starting Stage 1), `[layer_names]` collision bitmasks isolating nested grids, `[input]` action definitions, and explicit gravity/Coriolis body integration leveraging `3d/default_gravity=0.0` (since `Area3D` alone cannot express velocity-dependent Coriolis acceleration).
@@ -147,9 +147,20 @@ In strict compliance with `AGENTS.md` Gate Discipline (implementing one stage at
 - **Gameplay Gate:** Player descends from orbital Normal Space onto the `0.3g` greybox moon surface without loading screens, lands, walks from the cockpit to the shuttle's SRV bay, deploys the SRV in first-person, and drives across terrain with `0.3g` suspension physics and the Vehicle Vanity Camera.
 - **Exit Criteria:** Gate passes when headless planetary gravity/surface-frame tests and SRV suspension/deployment state tests pass (`godot --headless --path . -s res://tests/run_tests.gd`); local `Vector3` transform deviation on the moon surface `1 AU` from system origin remains `<= 1e-3 m`; the Stage 4b `.tscn` instantiates with zero script or load errors; and all four Debug HUD fields update across `PlanetGrid` and `SRVGrid`.
 
-### Stage 5: Galaxy Map, Hyperspace & Procedural Stellar Forge (Active)
+### Stage 5: Galaxy Map, Hyperspace & Procedural Stellar Forge
 
 - **Plan Requirement:** Author the Zero-Decision plan at `docs/plans/stage_5_plan.md` per the Pre-Stage Implementation & Verification Contract BEFORE writing any Stage 5 code.
 - **Deliverable:** 3D Galaxy Map, procedural Stellar Forge generator producing a 50-star cluster with varied spectral classes (covering `O, B, A, F, G, K, M`, white dwarfs, neutron stars, and black holes) and orbital layouts, Galactic Boxel Frame (hierarchical spatial octree addressing real-scale ~400B star systems in `ly` without floating-point precision loss), Hyperspace jump sequence, and stellar corona Fuel Scooping.
 - **Gameplay Gate (Play-Test):** Player opens the 3D Galaxy Map, plots a route across the 50-star procedural cluster, charges FSD, executes a continuous Hyperspace jump arriving in Supercruise at the target star's exclusion margin (thermal/gravity safety radius) without loading screens, skims the corona to Fuel Scoop while balancing thermal buildup, and continues multi-hop exploration.
 - **Exit Criteria:** Gate passes when the Gameplay Gate is confirmed by play-test; headless Stellar Forge determinism tests (identical seed yields identical 50-star cluster properties), fuel-consumption/jump-range tests, and Fuel Scooping thermal-equilibrium unit tests pass (`godot --headless --path . -s res://tests/run_tests.gd`); the Stage 5 `.tscn` instantiates with zero script or load errors; all four Debug HUD fields update without errors; and every Stage 1–4b headless unit test and `tests/verify_scene.gd` phase still passes as regression.
+
+### Stage 6: Core Sandbox Careers (Active)
+
+- **Plan Requirement:** Author the Zero-Decision plan at `docs/plans/stage_6_plan.md`, split into one sub-plan per career vertical, BEFORE writing any Stage 6 code.
+- **Deliverable:**
+  - **Combat, Piracy & Zero-G EVA Ship Boarding:** AI pirate ships, shields / hull / subsystem damage, bounties, cargo-hatch breaking, and boarding a disabled ship by EVA: cutting its airlock, fighting through its own physics grid (`BoardingGrid`), and physically carrying out cargo and a data core.
+  - **3-Tier Asteroid Mining & Refinery:** Surface Laser Mining, Sub-Surface Displacement, and Deep-Core Seismic Cracking, with Prospector and Collector Limpets feeding an onboard Refinery.
+  - **Exploration:** FSS signal resolution, DSS probe mapping revealing biological hotspots, and On-Foot Exobiology sampling.
+  - **Trading, Smuggling & Physicalized Outfitting:** Credits, commodity markets, contraband security scans evadable by Silent Running, and concourse outfitting reflected physically inside Engineering.
+- **Gameplay Gate:** One complete loop of each career: mine → limpet → refine → sell; disable → EVA → cut → board → extract; FSS → DSS → land → sample → sell data; trade and buy / sell modules at the ring concourse.
+- **Exit Criteria:** Gate passes when headless economy, refinery, FSS/DSS, exobiology, boarding-state, and mining-yield unit tests pass; `tests/verify_scene.gd` simulates each complete career loop on the Stage 6 scene; the Stage 6 `.tscn` instantiates with zero script or load errors; all four Debug HUD fields update across career grids; and every Stage 1–5 check still passes as regression.
