@@ -12,7 +12,10 @@ const LAYER_SHUTTLE_FERROUS := 10  # Layer 2 (ShuttleStatic) | Layer 4 (FerrousS
 
 
 ## Builds the canonical 5-room shuttle under `shuttle_root` and returns interactive handles.
-static func build(shuttle_root: Node3D) -> Dictionary:
+static func build(
+	shuttle_root: Node3D,
+	enable_stage2_cockpit: bool = false
+) -> Dictionary:
 	var orange := DebugMaterialsScript.orange_zero_g()
 	var green := DebugMaterialsScript.green_interactive()
 	var glass := DebugMaterialsScript.canopy_glass()
@@ -24,14 +27,31 @@ static func build(shuttle_root: Node3D) -> Dictionary:
 	var airlock_refs := _build_airlock(hull_root, orange, green)
 	_build_engineering_bay(hull_root, orange)
 	_build_cargo_hold(hull_root, orange)
-	_build_cockpit(hull_root, orange, glass)
+	var cockpit_refs := _build_cockpit(hull_root, orange, green, glass, enable_stage2_cockpit)
 	_build_lower_srv_bay(hull_root, orange)
 
-	return {
+	var pods_root: Node3D = null
+	if enable_stage2_cockpit:
+		pods_root = _build_exterior_pods(hull_root, orange)
+
+	var result := {
 		"hull_root": hull_root,
 		"hatch_console": airlock_refs["console"],
 		"hatch_body": airlock_refs["hatch_body"],
+		"cockpit_mfd_label": cockpit_refs["mfd_center"],
 	}
+	if enable_stage2_cockpit:
+		result["pilot_seat_console"] = cockpit_refs["seat_console"]
+		result["pilot_seat_anchor"] = cockpit_refs["seat_anchor"]
+		result["pilot_stand_anchor"] = cockpit_refs["stand_anchor"]
+		result["cockpit_dock_mfd_label"] = cockpit_refs["mfd_dock"]
+		result["cockpit_sys_mfd_label"] = cockpit_refs["mfd_sys"]
+		result["canopy_hud"] = cockpit_refs["canopy_hud"]
+		result["boresight_reticle"] = cockpit_refs["boresight_reticle"]
+		result["prograde_marker"] = cockpit_refs["prograde_marker"]
+		result["retrograde_marker"] = cockpit_refs["retrograde_marker"]
+		result["exterior_pods"] = pods_root
+	return result
 
 
 static func _build_airlock(parent: Node3D, orange: Material, green: Material) -> Dictionary:
@@ -157,7 +177,13 @@ static func _build_cargo_hold(parent: Node3D, orange: Material) -> void:
 	_add_box_body(room, "CargoCockpitLintel", Vector3(0.0, 1.45, -4.5), Vector3(2.4, 0.5, 0.2), orange, LAYER_SHUTTLE_STATIC)
 
 
-static func _build_cockpit(parent: Node3D, orange: Material, glass: Material) -> void:
+static func _build_cockpit(
+	parent: Node3D,
+	orange: Material,
+	green: Material,
+	glass: Material,
+	enable_stage2_cockpit: bool = false
+) -> Dictionary:
 	var room := Node3D.new()
 	room.name = "Room_Cockpit"
 	parent.add_child(room)
@@ -178,7 +204,168 @@ static func _build_cockpit(parent: Node3D, orange: Material, glass: Material) ->
 	# Greybox pilot seat pedestal at (0, -1.0, -7.5) and MFD placeholder.
 	_add_box_body(room, "PilotSeatPedestal", Vector3(0.0, -1.0, -7.5), Vector3(0.7, 1.0, 0.7), orange, LAYER_SHUTTLE_STATIC)
 	_add_box_body(room, "MfdConsoleBlock", Vector3(0.0, -0.45, -8.8), Vector3(1.4, 0.45, 0.5), orange, LAYER_SHUTTLE_STATIC)
-	_add_label(room, "CockpitMfdLabel", Vector3(0.0, -0.05, -8.7), "COCKPIT MFD (STAGE 2)", 28)
+	var mfd_center := _add_label(room, "CockpitMfdLabel", Vector3(0.0, -0.05, -8.7), "COCKPIT MFD (STAGE 2)", 28)
+
+	var refs := {
+		"mfd_center": mfd_center,
+	}
+	if not enable_stage2_cockpit:
+		return refs
+
+	mfd_center.position = Vector3(0.0, -0.02, -8.62)
+	mfd_center.rotation = Vector3(-0.22, 0.0, 0.0)
+	mfd_center.pixel_size = 0.0024
+	mfd_center.font_size = 24
+	mfd_center.modulate = Color(0.55, 0.96, 1.0)
+	mfd_center.outline_size = 4
+
+	# Left & Right angled diegetic MFD consoles.
+	var dock_block := _add_box_body(room, "DockMfdConsoleBlock", Vector3(-1.18, -0.45, -8.62), Vector3(0.95, 0.45, 0.42), orange, LAYER_SHUTTLE_STATIC)
+	dock_block.rotation = Vector3(0.0, 0.42, 0.0)
+	var mfd_dock := _add_label(room, "CockpitDockMfdLabel", Vector3(-1.12, -0.02, -8.46), "DOCKING MFD", 22, Vector3(-0.22, 0.42, 0.0))
+	mfd_dock.pixel_size = 0.0024
+	mfd_dock.modulate = Color(0.55, 0.98, 0.72)
+	mfd_dock.outline_size = 4
+
+	var sys_block := _add_box_body(room, "SysMfdConsoleBlock", Vector3(1.18, -0.45, -8.62), Vector3(0.95, 0.45, 0.42), orange, LAYER_SHUTTLE_STATIC)
+	sys_block.rotation = Vector3(0.0, -0.42, 0.0)
+	var mfd_sys := _add_label(room, "CockpitSysMfdLabel", Vector3(1.12, -0.02, -8.46), "SYSTEMS MFD", 22, Vector3(-0.22, -0.42, 0.0))
+	mfd_sys.pixel_size = 0.0024
+	mfd_sys.modulate = Color(1.0, 0.85, 0.45)
+	mfd_sys.outline_size = 4
+
+	# Green PilotSeatConsole seated cleanly into PilotSeatPedestal top.
+	var seat_console := InteractableConsoleScript.new()
+	seat_console.name = "PilotSeatConsole"
+	seat_console.position = Vector3(0.0, -0.55, -7.5)
+	seat_console.setup("pilot_seat", "[F] Enter Pilot Seat", green, Vector3(0.54, 0.36, 0.54))
+	room.add_child(seat_console)
+
+	var seat_anchor := Node3D.new()
+	seat_anchor.name = "PilotSeatAnchor"
+	seat_anchor.position = Vector3(0.0, -0.35, -7.5)
+	room.add_child(seat_anchor)
+
+	var stand_anchor := Node3D.new()
+	stand_anchor.name = "PilotStandAnchor"
+	stand_anchor.position = Vector3(0.0, -0.60, -6.1)
+	room.add_child(stand_anchor)
+
+	# Diegetic Canopy Vector HUD at eye height ahead of PilotSeatAnchor.
+	var canopy_hud := Node3D.new()
+	canopy_hud.name = "CockpitCanopyHud"
+	canopy_hud.position = Vector3(0.0, 0.30, -9.55)
+	room.add_child(canopy_hud)
+
+	var boresight := _build_canopy_boresight(canopy_hud)
+	var prograde_marker := _build_canopy_vector_marker(canopy_hud, "ProgradeVectorMarker", Color(0.25, 0.98, 0.45), false)
+	var retrograde_marker := _build_canopy_vector_marker(canopy_hud, "RetrogradeVectorMarker", Color(1.0, 0.56, 0.16), true)
+
+	refs["seat_console"] = seat_console
+	refs["seat_anchor"] = seat_anchor
+	refs["stand_anchor"] = stand_anchor
+	refs["mfd_dock"] = mfd_dock
+	refs["mfd_sys"] = mfd_sys
+	refs["canopy_hud"] = canopy_hud
+	refs["boresight_reticle"] = boresight
+	refs["prograde_marker"] = prograde_marker
+	refs["retrograde_marker"] = retrograde_marker
+	return refs
+
+
+static func _build_canopy_boresight(parent: Node3D) -> Node3D:
+	var reticle := Node3D.new()
+	reticle.name = "BoreSightReticle"
+	parent.add_child(reticle)
+
+	var mat := _make_unshaded_hud_material(Color(0.45, 0.96, 1.0, 0.92))
+	_add_hud_bar(reticle, "TickLeft", Vector3(-0.045, 0.0, 0.0), Vector3(0.04, 0.008, 0.008), mat)
+	_add_hud_bar(reticle, "TickRight", Vector3(0.045, 0.0, 0.0), Vector3(0.04, 0.008, 0.008), mat)
+	_add_hud_bar(reticle, "TickUp", Vector3(0.0, 0.045, 0.0), Vector3(0.008, 0.04, 0.008), mat)
+	_add_hud_bar(reticle, "TickDown", Vector3(0.0, -0.045, 0.0), Vector3(0.008, 0.04, 0.008), mat)
+	return reticle
+
+
+static func _build_canopy_vector_marker(
+	parent: Node3D,
+	marker_name: String,
+	color: Color,
+	is_retrograde: bool
+) -> Node3D:
+	var marker := Node3D.new()
+	marker.name = marker_name
+	marker.visible = false
+	parent.add_child(marker)
+
+	var mat := _make_unshaded_hud_material(color)
+	if is_retrograde:
+		var bar_a := _add_hud_bar(marker, "CrossA", Vector3.ZERO, Vector3(0.11, 0.012, 0.008), mat)
+		bar_a.rotation = Vector3(0.0, 0.0, PI * 0.25)
+		var bar_b := _add_hud_bar(marker, "CrossB", Vector3.ZERO, Vector3(0.11, 0.012, 0.008), mat)
+		bar_b.rotation = Vector3(0.0, 0.0, -PI * 0.25)
+	else:
+		_add_hud_bar(marker, "RingTop", Vector3(0.0, 0.045, 0.0), Vector3(0.09, 0.01, 0.008), mat)
+		_add_hud_bar(marker, "RingBottom", Vector3(0.0, -0.045, 0.0), Vector3(0.09, 0.01, 0.008), mat)
+		_add_hud_bar(marker, "RingLeft", Vector3(-0.045, 0.0, 0.0), Vector3(0.01, 0.09, 0.008), mat)
+		_add_hud_bar(marker, "RingRight", Vector3(0.045, 0.0, 0.0), Vector3(0.01, 0.09, 0.008), mat)
+		_add_hud_bar(marker, "CenterDot", Vector3.ZERO, Vector3(0.016, 0.016, 0.008), mat)
+	return marker
+
+
+static func _make_unshaded_hud_material(color: Color) -> StandardMaterial3D:
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color = color
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.no_depth_test = true
+	return mat
+
+
+static func _add_hud_bar(
+	parent: Node3D,
+	bar_name: String,
+	pos: Vector3,
+	size: Vector3,
+	mat: Material
+) -> MeshInstance3D:
+	var bar := MeshInstance3D.new()
+	bar.name = bar_name
+	var box := BoxMesh.new()
+	box.size = size
+	bar.mesh = box
+	bar.material_override = mat
+	bar.position = pos
+	parent.add_child(bar)
+	return bar
+
+
+static func _build_exterior_pods(parent: Node3D, orange: Material) -> Node3D:
+	var pods := Node3D.new()
+	pods.name = "ExteriorVisualPods"
+	parent.add_child(pods)
+
+	_add_visual_box(pods, "WingPylonPort", Vector3(-3.8, -0.3, 2.5), Vector3(1.0, 0.45, 5.0), orange)
+	_add_visual_box(pods, "WingPylonStbd", Vector3(3.8, -0.3, 2.5), Vector3(1.0, 0.45, 5.0), orange)
+	_add_visual_box(pods, "NacellePort", Vector3(-4.55, -0.3, 3.0), Vector3(1.5, 1.7, 9.0), orange)
+	_add_visual_box(pods, "NacelleStbd", Vector3(4.55, -0.3, 3.0), Vector3(1.5, 1.7, 9.0), orange)
+	_add_visual_box(pods, "DorsalFin", Vector3(0.0, 2.45, 5.2), Vector3(0.35, 1.7, 5.5), orange)
+
+	for side_tag in ["Port", "Stbd"]:
+		var x_bell := -4.55 if side_tag == "Port" else 4.55
+		var bell := MeshInstance3D.new()
+		bell.name = "MainThrusterBell" + side_tag
+		var cyl := CylinderMesh.new()
+		cyl.top_radius = 0.5
+		cyl.bottom_radius = 0.68
+		cyl.height = 1.2
+		cyl.radial_segments = 12
+		bell.mesh = cyl
+		bell.material_override = orange
+		bell.position = Vector3(x_bell, -0.3, 8.1)
+		bell.rotation = Vector3(PI * 0.5, 0.0, 0.0)
+		pods.add_child(bell)
+
+	return pods
 
 
 static func _build_lower_srv_bay(parent: Node3D, orange: Material) -> void:

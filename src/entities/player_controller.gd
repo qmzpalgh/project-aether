@@ -9,6 +9,8 @@ const GridManagerScript := preload("res://src/physics/grid_manager.gd")
 const DebugHUDScript := preload("res://src/ui/debug_hud.gd")
 const InteractableConsoleScript := preload("res://src/physics/interactable_console.gd")
 const SpokeTramScript := preload("res://src/physics/spoke_tram.gd")
+const SeatTransitionModelScript := preload("res://src/core/flight/seat_transition_model.gd")
+const ShuttleControllerScript := preload("res://src/entities/shuttle_controller.gd")
 
 const LAYER_PLAYER := 4
 const MASK_WORLD_SOLIDS := 11  # Layer 1 (StationStatic) | Layer 2 (ShuttleStatic) | Layer 4 (FerrousSurface)
@@ -22,9 +24,11 @@ const TRAM_CEILING_CLEARANCE := 0.015
 @export var max_pitch_deg: float = 85.0
 
 var locomotion: PlayerLocomotionModelScript = null
+var seat_transition: SeatTransitionModelScript = null
 var grid_manager: GridManagerScript = null
 var debug_hud: DebugHUDScript = null
 var spoke_tram: SpokeTramScript = null
+var shuttle_controller: ShuttleControllerScript = null
 
 var camera_pivot: Node3D = null
 var camera_3d: Camera3D = null
@@ -35,6 +39,10 @@ var interact_ray: RayCast3D = null
 var _rig_ready: bool = false
 var _last_gravity_g: Vector3 = Vector3.ZERO
 var _last_local_vel: Vector3 = Vector3.ZERO
+var _shuttle_grid_ref: PhysicsGridNodeScript = null
+var _seat_anchor: Node3D = null
+var _stand_anchor: Node3D = null
+var _player_collider: CollisionShape3D = null
 
 
 func _init() -> void:
@@ -44,6 +52,7 @@ func _init() -> void:
 	floor_max_angle = deg_to_rad(52.0)
 	platform_on_leave = CharacterBody3D.PLATFORM_ON_LEAVE_ADD_VELOCITY
 	locomotion = PlayerLocomotionModelScript.new()
+	seat_transition = SeatTransitionModelScript.new()
 
 
 func _ready() -> void:
@@ -61,6 +70,23 @@ func setup_dependencies(p_grid_manager: GridManagerScript, p_debug_hud: DebugHUD
 ## Injects the active SpokeTram reference for moving-cabin frame reconciliation.
 func set_spoke_tram(p_tram: SpokeTramScript) -> void:
 	spoke_tram = p_tram
+
+
+## Injects Stage 2 ShuttleController and cockpit seat/stand anchors.
+func setup_stage2_flight(
+	p_shuttle_controller: ShuttleControllerScript,
+	p_shuttle_grid: PhysicsGridNodeScript,
+	p_seat_anchor: Node3D,
+	p_stand_anchor: Node3D
+) -> void:
+	shuttle_controller = p_shuttle_controller
+	_shuttle_grid_ref = p_shuttle_grid
+	_seat_anchor = p_seat_anchor
+	_stand_anchor = p_stand_anchor
+	_ensure_rig()
+	if shuttle_controller != null and shuttle_controller.get_vanity_camera() != null:
+		shuttle_controller.get_vanity_camera().set_first_person_camera(camera_3d)
+	_push_hud_snapshot()
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -82,12 +108,22 @@ func _unhandled_input(event: InputEvent) -> void:
 
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		var motion := event as InputEventMouseMotion
+		if seat_transition != null and seat_transition.is_seated():
+			if shuttle_controller != null and shuttle_controller.get_vanity_camera() != null:
+				if shuttle_controller.get_vanity_camera().handle_unhandled_input(event):
+					return
+			_apply_cockpit_head_look(motion.relative)
+			return
 		_apply_mouse_look(motion.relative)
 
 
 func _physics_process(delta: float) -> void:
 	_ensure_rig()
 	if grid_manager == null or delta <= 0.0:
+		return
+
+	if seat_transition != null and not seat_transition.is_standing():
+		_step_seated_or_transition(delta)
 		return
 
 	var handoff := grid_manager.update_player_grid(global_position, velocity, global_basis)
@@ -169,6 +205,73 @@ func is_mag_boots_latched() -> bool:
 	return locomotion.mag_boots_latched
 
 
+## Returns the current SeatTransitionModel state name ("STANDING", "ENTERING_SEAT", "SEATED", "EXITING_SEAT").
+func get_seat_state_name() -> String:
+	if seat_transition == null:
+		return "STANDING"
+	return seat_transition.get_state_name()
+
+
+## Returns true when the player has completed seat entry and is seated in the cockpit.
+func is_seated() -> bool:
+	return seat_transition != null and seat_transition.is_seated()
+
+
+## Immediately pushes seated telemetry and CombatLockout reticle state to DebugHUD.
+func refresh_seated_hud() -> void:
+	if is_seated():
+		_push_hud_snapshot()
+
+
+## Begins continuous smoothstep transition from standing deck into the pilot seat.
+func enter_pilot_seat() -> bool:
+	_ensure_rig()
+	if seat_transition == null or not seat_transition.is_standing():
+		return false
+	if _shuttle_grid_ref == null or _seat_anchor == null:
+		return false
+
+	var shuttle_inv := _shuttle_grid_ref.global_transform.affine_inverse()
+	var from_local := shuttle_inv * global_transform
+	var to_local := shuttle_inv * _seat_anchor.global_transform
+	if not seat_transition.begin_enter_seat(from_local, to_local):
+		return false
+
+	_set_player_collision_enabled(false)
+	velocity = Vector3.ZERO
+	locomotion.mag_boots_requested = false
+	locomotion.mag_boots_latched = false
+	_push_hud_snapshot()
+	return true
+
+
+## Begins continuous smoothstep transition from pilot seat back onto the cockpit floor.
+func exit_pilot_seat() -> bool:
+	_ensure_rig()
+	if seat_transition == null or not seat_transition.is_seated():
+		return false
+	if _shuttle_grid_ref == null or _seat_anchor == null or _stand_anchor == null:
+		return false
+
+	if shuttle_controller != null:
+		var vanity_cam := shuttle_controller.get_vanity_camera()
+		if vanity_cam != null and vanity_cam.is_vanity_active():
+			vanity_cam.set_first_person()
+		shuttle_controller.set_pilot_seated(false)
+		shuttle_controller.set_player_flight_input(Vector3.ZERO, Vector3.ZERO)
+
+	var shuttle_inv := _shuttle_grid_ref.global_transform.affine_inverse()
+	var seat_local := shuttle_inv * _seat_anchor.global_transform
+	var stand_local := shuttle_inv * _stand_anchor.global_transform
+	if not seat_transition.begin_exit_seat(seat_local, stand_local):
+		return false
+
+	if camera_pivot != null:
+		camera_pivot.rotation = Vector3.ZERO
+	_push_hud_snapshot()
+	return true
+
+
 ## Deterministic test helper toggling mag-boots against the current ferrous raycast.
 func toggle_mag_boots_for_test() -> bool:
 	_ensure_rig()
@@ -243,6 +346,7 @@ func _ensure_rig() -> void:
 	cap.radius = 0.35
 	cap.height = 1.75
 	col_shape.shape = cap
+	_player_collider = col_shape
 
 	camera_pivot = get_node_or_null("CameraPivot") as Node3D
 	if camera_pivot == null:
@@ -485,24 +589,50 @@ func _reconcile_moving_tram_and_colliders(
 			if rel_n < 0.0:
 				velocity += n * (-rel_n)
 
-	if in_moving_tram and not is_on_floor():
+	if in_moving_tram:
 		var post_local_pos := active_node.world_to_local_pos(global_position)
 		var post_local_vel := active_node.world_to_local_dir(velocity)
-		var max_center_y := spoke_tram.get_ceiling_bottom_y() - CAPSULE_HALF_HEIGHT - TRAM_CEILING_CLEARANCE
-		var physics_floor_y := spoke_tram.get_floor_top_y() - tram_vel.y * delta
-		var min_center_y := physics_floor_y + CAPSULE_HALF_HEIGHT - 0.02
-		if post_local_pos.y > max_center_y:
-			post_local_pos.y = max_center_y
+		var clamped := false
+
+		if post_local_pos.x < -1.97:
+			post_local_pos.x = -1.97
+			if post_local_vel.x < 0.0:
+				post_local_vel.x = 0.0
+			clamped = true
+		elif post_local_pos.x > 1.97:
+			post_local_pos.x = 1.97
+			if post_local_vel.x > 0.0:
+				post_local_vel.x = 0.0
+			clamped = true
+
+		if post_local_pos.z < -7.47:
+			post_local_pos.z = -7.47
+			if post_local_vel.z < 0.0:
+				post_local_vel.z = 0.0
+			clamped = true
+		elif post_local_pos.z > -2.51:
+			post_local_pos.z = -2.51
+			if post_local_vel.z > 0.0:
+				post_local_vel.z = 0.0
+			clamped = true
+
+		if not is_on_floor():
+			var max_center_y := spoke_tram.get_ceiling_bottom_y() - CAPSULE_HALF_HEIGHT - TRAM_CEILING_CLEARANCE
+			var physics_floor_y := spoke_tram.get_floor_top_y() - tram_vel.y * delta
+			var min_center_y := physics_floor_y + CAPSULE_HALF_HEIGHT - 0.02
+			if post_local_pos.y > max_center_y:
+				post_local_pos.y = max_center_y
+				if post_local_vel.y > tram_vel.y:
+					post_local_vel.y = tram_vel.y
+				clamped = true
+			elif post_local_pos.y < min_center_y:
+				post_local_pos.y = physics_floor_y + CAPSULE_HALF_HEIGHT + 0.002
+				post_local_vel.y = maxf(post_local_vel.y, tram_vel.y)
+				clamped = true
+
+		if clamped:
 			global_position = active_node.local_to_world_pos(post_local_pos)
-			if post_local_vel.y > tram_vel.y:
-				post_local_vel.y = tram_vel.y
-				velocity = active_node.local_to_world_dir(post_local_vel)
-		elif tram_vel.y > 0.0 and post_local_pos.y < min_center_y:
-			post_local_pos.y = physics_floor_y + CAPSULE_HALF_HEIGHT + 0.002
-			global_position = active_node.local_to_world_pos(post_local_pos)
-			if post_local_vel.y < tram_vel.y:
-				post_local_vel.y = tram_vel.y
-				velocity = active_node.local_to_world_dir(post_local_vel)
+			velocity = active_node.local_to_world_dir(post_local_vel)
 
 
 func _update_interaction_ray() -> void:
@@ -525,9 +655,153 @@ func _update_interaction_ray() -> void:
 		debug_hud.set_interaction_prompt(prompt)
 
 
+func _apply_cockpit_head_look(relative: Vector2) -> void:
+	if camera_pivot == null:
+		return
+	var max_rad := deg_to_rad(max_pitch_deg)
+	camera_pivot.rotation.y = clampf(
+		camera_pivot.rotation.y - relative.x * mouse_sensitivity,
+		-max_rad,
+		max_rad
+	)
+	camera_pivot.rotation.x = clampf(
+		camera_pivot.rotation.x - relative.y * mouse_sensitivity,
+		-max_rad,
+		max_rad
+	)
+
+
+func _set_player_collision_enabled(enabled_col: bool) -> void:
+	if _player_collider != null:
+		_player_collider.disabled = not enabled_col
+	collision_layer = LAYER_PLAYER if enabled_col else 0
+	collision_mask = MASK_WORLD_SOLIDS if enabled_col else 0
+
+
+func _step_seated_or_transition(delta: float) -> void:
+	if seat_transition.is_transitioning():
+		if _shuttle_grid_ref == null:
+			return
+		var prev_state := seat_transition.state
+		var local_xform := seat_transition.step(delta)
+		global_transform = _shuttle_grid_ref.global_transform * local_xform
+		velocity = Vector3.ZERO
+		if camera_pivot != null:
+			camera_pivot.rotation = camera_pivot.rotation.lerp(Vector3.ZERO, clampf(delta * 12.0, 0.0, 1.0))
+
+		if prev_state == SeatTransitionModelScript.SeatState.ENTERING_SEAT and seat_transition.is_seated():
+			if camera_pivot != null:
+				camera_pivot.rotation = Vector3.ZERO
+			if _seat_anchor != null:
+				global_transform = _seat_anchor.global_transform
+			reset_physics_interpolation()
+			if shuttle_controller != null:
+				shuttle_controller.set_pilot_seated(true)
+			grid_manager.set_active_grid(SHUTTLE_GRID_ID, false)
+		elif prev_state == SeatTransitionModelScript.SeatState.EXITING_SEAT and seat_transition.is_standing():
+			if _stand_anchor != null:
+				global_transform = _stand_anchor.global_transform
+			_set_player_collision_enabled(true)
+			reset_physics_interpolation()
+			grid_manager.update_player_grid(global_position, Vector3.ZERO, global_basis)
+
+		_push_hud_snapshot()
+		return
+
+	if seat_transition.is_seated():
+		if _seat_anchor != null:
+			global_transform = _seat_anchor.global_transform
+		velocity = Vector3.ZERO
+		_handle_seated_flight_inputs(delta)
+		_push_hud_snapshot()
+
+
+func _handle_seated_flight_inputs(delta: float) -> void:
+	if Input.is_action_just_pressed("interact"):
+		exit_pilot_seat()
+		return
+
+	if shuttle_controller == null:
+		return
+
+	if Input.is_action_just_pressed("toggle_flight_assist"):
+		shuttle_controller.toggle_flight_assist()
+	if Input.is_action_just_pressed("toggle_rotational_correction"):
+		shuttle_controller.toggle_rotational_correction()
+	if Input.is_action_just_pressed("dock_undock"):
+		if shuttle_controller.is_docked():
+			shuttle_controller.request_undock()
+		else:
+			shuttle_controller.request_dock()
+	if Input.is_action_just_pressed("toggle_vanity_camera"):
+		shuttle_controller.toggle_vanity_camera()
+	if Input.is_action_just_pressed("vanity_camera_next"):
+		shuttle_controller.cycle_vanity_next()
+	if Input.is_action_just_pressed("vanity_camera_prev"):
+		shuttle_controller.cycle_vanity_prev()
+	if Input.is_action_just_pressed("fire_primary"):
+		shuttle_controller.try_fire_weapon()
+	if Input.is_action_just_pressed("target_lock"):
+		shuttle_controller.try_acquire_target_lock("STATION_BEACON")
+
+	var vanity_cam := shuttle_controller.get_vanity_camera()
+	var vanity_active := vanity_cam != null and vanity_cam.is_vanity_active()
+	if vanity_cam != null and vanity_cam.is_drone_mode_active():
+		var drone_move := Vector3(
+			Input.get_axis("move_left", "move_right"),
+			Input.get_axis("eva_down", "eva_up"),
+			Input.get_axis("move_forward", "move_backward")
+		)
+		var drone_orbit := Vector2(
+			Input.get_axis("flight_yaw_right", "flight_yaw_left"),
+			Input.get_axis("flight_pitch_down", "flight_pitch_up")
+		)
+		vanity_cam.step_camera(delta, drone_move, drone_orbit, 0.0)
+		shuttle_controller.set_player_flight_input(Vector3.ZERO, Vector3.ZERO)
+	else:
+		var lin_cmd := Vector3(
+			Input.get_axis("move_left", "move_right"),
+			Input.get_axis("eva_down", "eva_up"),
+			Input.get_axis("move_forward", "move_backward")
+		)
+		var ang_cmd := Vector3(
+			Input.get_axis("flight_pitch_down", "flight_pitch_up"),
+			Input.get_axis("flight_yaw_right", "flight_yaw_left"),
+			Input.get_axis("eva_roll_right", "eva_roll_left")
+		)
+		shuttle_controller.set_player_flight_input(lin_cmd, ang_cmd)
+
+	if debug_hud != null:
+		if vanity_active:
+			debug_hud.set_interaction_prompt("")
+		else:
+			var dock_action := "Undock" if shuttle_controller.is_docked() else "Dock"
+			debug_hud.set_interaction_prompt("[F] Exit Seat | [K] %s | [Z] FA | [C] RC | [V] Vanity" % dock_action)
+
+
 func _push_hud_snapshot() -> void:
 	if grid_manager == null or debug_hud == null:
 		return
+
+	if shuttle_controller != null and seat_transition != null and seat_transition.is_seated():
+		var grav_g := shuttle_controller.get_apparent_gravity_g_body()
+		var vel_body := shuttle_controller.get_linear_velocity_body()
+		_last_gravity_g = grav_g
+		_last_local_vel = vel_body
+
+		var seated_snap := DebugHudSnapshotScript.new()
+		seated_snap.grid_id = SHUTTLE_GRID_ID
+		seated_snap.local_gravity_g = grav_g
+		seated_snap.local_velocity_mps = vel_body
+		seated_snap.ship_heat_percent = 0.0
+		seated_snap.locomotion_mode = "PILOT_SEATED"
+		seated_snap.mag_boots_latched = locomotion.mag_boots_latched
+		seated_snap.flight_status = shuttle_controller.get_flight_status_text()
+		seated_snap.combat_lockout_text = shuttle_controller.get_combat_lockout().get_lockout_status_text()
+		debug_hud.update_snapshot(seated_snap)
+		debug_hud.set_combat_reticle_visible(shuttle_controller.get_combat_lockout().is_combat_reticle_visible())
+		return
+
 	var active_node := grid_manager.get_active_grid_node()
 	if active_node == null:
 		return
@@ -548,4 +822,8 @@ func _push_hud_snapshot() -> void:
 	snap.ship_heat_percent = 0.0 if active_node.grid_id == SHUTTLE_GRID_ID else -1.0
 	snap.locomotion_mode = locomotion.get_mode_name()
 	snap.mag_boots_latched = locomotion.mag_boots_latched
+	if shuttle_controller != null and active_node.grid_id == SHUTTLE_GRID_ID:
+		snap.flight_status = shuttle_controller.get_flight_status_text()
+		snap.combat_lockout_text = shuttle_controller.get_combat_lockout().get_lockout_status_text()
+	debug_hud.set_combat_reticle_visible(true)
 	debug_hud.update_snapshot(snap)

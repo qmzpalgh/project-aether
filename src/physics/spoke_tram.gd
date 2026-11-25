@@ -21,6 +21,7 @@ var _door_mesh: MeshInstance3D = null
 var _door_collider: CollisionShape3D = null
 var _status_label: Label3D = null
 var _built: bool = false
+var _grid_isolated: bool = false
 
 
 func _init() -> void:
@@ -38,12 +39,35 @@ func _ready() -> void:
 		add_to_group("ferrous_surface")
 	if not _built:
 		build_cabin()
-	position = Vector3(0.0, kinematics.current_y, 0.0)
+	transform = Transform3D(Basis.IDENTITY, Vector3(0.0, kinematics.current_y, 0.0))
 	_update_door_and_label()
 
 
 func _physics_process(delta: float) -> void:
+	if _grid_isolated:
+		return
 	step_tram(delta)
+
+
+## Isolates or restores SpokeTram physics sync during single-World3D undocked flight.
+func set_grid_isolated(isolated: bool) -> void:
+	if isolated:
+		_grid_isolated = true
+		sync_to_physics = false
+		return
+
+	sync_to_physics = false
+	transform = Transform3D(Basis.IDENTITY, Vector3(0.0, kinematics.current_y, 0.0))
+	force_update_transform()
+	reset_physics_interpolation()
+	var rid := get_rid()
+	if rid.is_valid():
+		PhysicsServer3D.body_set_state(rid, PhysicsServer3D.BODY_STATE_TRANSFORM, global_transform)
+		PhysicsServer3D.body_set_state(rid, PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY, Vector3.ZERO)
+		PhysicsServer3D.body_set_state(rid, PhysicsServer3D.BODY_STATE_ANGULAR_VELOCITY, Vector3.ZERO)
+	sync_to_physics = true
+	_grid_isolated = false
+	_update_door_and_label()
 
 
 ## Builds the greybox Blue ferrous tram cabin, safety door, and interior dispatch console.
@@ -68,8 +92,8 @@ func build_cabin() -> void:
 	add_child(ceil_col)
 
 	# Full collision side/back walls with waist-high + header visuals leaving viewport windows.
-	_add_wall_with_viewport("WestWall", Vector3(-2.42, 1.9, -5.0), Vector3(0.16, 3.8, 6.0), blue)
-	_add_wall_with_viewport("EastWall", Vector3(2.42, 1.9, -5.0), Vector3(0.16, 3.8, 6.0), blue)
+	_add_wall_with_viewport("WestWall", Vector3(-2.42, 1.9, -5.0), Vector3(0.16, 3.8, 5.68), blue)
+	_add_wall_with_viewport("EastWall", Vector3(2.42, 1.9, -5.0), Vector3(0.16, 3.8, 5.68), blue)
 	_add_wall_with_viewport("NorthWall", Vector3(0.0, 1.9, -7.92), Vector3(5.0, 3.8, 0.16), blue)
 
 	# +Z Doorway frame (door opening x in [-1.8, +1.8], y in [0.0, 2.6], trimmed cleanly under Ceiling at y = 3.65).
@@ -77,11 +101,11 @@ func build_cabin() -> void:
 	_add_cabin_part("DoorJambEast", Vector3(2.15, 1.825, -2.08), Vector3(0.7, 3.65, 0.16), blue, true)
 	_add_cabin_part("DoorLintel", Vector3(0.0, 3.125, -2.08), Vector3(3.6, 1.05, 0.16), blue, true)
 
-	# Automatic safety door on +Z (closes while moving, opens at stops).
+	# Automatic safety door on +Z (closes while moving, opens at stops; inset 1 cm from jambs/lintel).
 	_door_mesh = MeshInstance3D.new()
 	_door_mesh.name = "SafetyDoorMesh"
 	var door_box := BoxMesh.new()
-	door_box.size = Vector3(3.6, 2.6, 0.1)
+	door_box.size = Vector3(3.58, 2.58, 0.1)
 	_door_mesh.mesh = door_box
 	_door_mesh.material_override = blue
 	_door_mesh.position = Vector3(0.0, 1.3, -2.08)
@@ -204,7 +228,7 @@ func get_floor_top_y() -> float:
 ## Advances tram kinematics by `delta` seconds and updates transform/doors.
 func step_tram(delta: float) -> float:
 	var dy: float = kinematics.step(delta)
-	position = Vector3(0.0, kinematics.current_y, 0.0)
+	transform = Transform3D(Basis.IDENTITY, Vector3(0.0, kinematics.current_y, 0.0))
 	_update_door_and_label()
 	return dy
 

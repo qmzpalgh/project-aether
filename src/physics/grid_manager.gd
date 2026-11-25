@@ -32,7 +32,11 @@ func register_grid_node(
 	if not _grid_order.has(id):
 		_grid_order.append(id)
 
-	if parent_grid_node != null:
+	if id == PhysicsGridFrameScript.GRID_SYSTEM_FRAME:
+		grid_node.bind_parent_grid(null)
+		grid_node.get_frame().parent_grid = null
+		system_frame = grid_node.get_frame()
+	elif parent_grid_node != null:
 		grid_node.bind_parent_grid(parent_grid_node)
 	else:
 		grid_node.bind_parent_grid(null)

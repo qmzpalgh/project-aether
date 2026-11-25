@@ -10,6 +10,8 @@ var _gravity_label: Label = null
 var _velocity_label: Label = null
 var _heat_label: Label = null
 var _mode_label: Label = null
+var _flight_status_label: Label = null
+var _combat_lockout_label: Label = null
 var _prompt_label: Label = null
 var _crosshair: ColorRect = null
 
@@ -40,7 +42,47 @@ func update_snapshot(snapshot: DebugHudSnapshotScript) -> void:
 		snapshot.locomotion_mode,
 		"LATCHED" if snapshot.mag_boots_latched else "OFF"
 	]
+
+	var flight_text := String(snapshot.get("flight_status")) if snapshot.get("flight_status") != null else ""
+	if _flight_status_label != null:
+		_flight_status_label.text = flight_text
+		_flight_status_label.visible = not flight_text.is_empty()
+
+	var lockout_text := String(snapshot.get("combat_lockout_text")) if snapshot.get("combat_lockout_text") != null else ""
+	if _combat_lockout_label != null:
+		_combat_lockout_label.text = lockout_text
+		_combat_lockout_label.visible = not lockout_text.is_empty()
+		if lockout_text.contains("LOCKOUT"):
+			_combat_lockout_label.add_theme_color_override("font_color", Color(1.0, 0.48, 0.36))
+		else:
+			_combat_lockout_label.add_theme_color_override("font_color", Color(0.52, 0.96, 0.62))
+
 	_overlay_text = snapshot.format_full_overlay()
+
+
+## Shows or hides the center combat reticle dot (disabled while CombatLockout is active).
+func set_combat_reticle_visible(is_visible: bool) -> void:
+	_ensure_ui()
+	if _crosshair != null:
+		_crosshair.visible = is_visible
+
+
+## Returns true if the center combat reticle is currently visible.
+func is_combat_reticle_visible() -> bool:
+	_ensure_ui()
+	return _crosshair != null and _crosshair.visible
+
+
+## Returns the optional Stage 2 flight status label text.
+func get_flight_status_text() -> String:
+	_ensure_ui()
+	return _flight_status_label.text if _flight_status_label != null else ""
+
+
+## Returns the optional Stage 2 combat lockout label text.
+func get_combat_lockout_text() -> String:
+	_ensure_ui()
+	return _combat_lockout_label.text if _combat_lockout_label != null else ""
 
 
 ## Displays or clears the bottom-center [F] interaction prompt.
@@ -129,12 +171,18 @@ func _ensure_ui() -> void:
 	_velocity_label = _create_row_label("VelocityLabel", "Local Velocity: 0.00 m/s (0.00, 0.00, 0.00)")
 	_heat_label = _create_row_label("HeatLabel", "Ship Heat: N/A")
 	_mode_label = _create_row_label("ModeLabel", "Mode: WALK | Mag-Boots: OFF")
+	_flight_status_label = _create_row_label("FlightStatusLabel", "")
+	_flight_status_label.visible = false
+	_combat_lockout_label = _create_row_label("CombatLockoutLabel", "")
+	_combat_lockout_label.visible = false
 
 	vbox.add_child(_grid_label)
 	vbox.add_child(_gravity_label)
 	vbox.add_child(_velocity_label)
 	vbox.add_child(_heat_label)
 	vbox.add_child(_mode_label)
+	vbox.add_child(_flight_status_label)
+	vbox.add_child(_combat_lockout_label)
 
 	_prompt_label = Label.new()
 	_prompt_label.name = "InteractionPrompt"
