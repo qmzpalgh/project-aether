@@ -1,6 +1,6 @@
 # Future Roadmap: Project Aether (Post-Vertical-Slice Milestones)
 
-This document holds milestones and endgame systems deferred beyond the Stages 1–4b vertical slice in [SPEC.md](SPEC.md). None of the features below are active deliverables until Stages 1–4b pass all headless unit and scene checks per `AGENTS.md` Gate Discipline.
+This document holds milestones and endgame systems deferred beyond the completed Stages 1–4b vertical slice and the active Stage 5 milestone in [SPEC.md](SPEC.md). None of the features below are active deliverables until they are promoted into `SPEC.md`; Stage 6 and later MUST NOT start until Stage 5 passes its headless unit checks, scene checks, and play-test per `AGENTS.md` Gate Discipline.
 
 ## Deferred Vertical-Slice Mechanics (Post-Stage-4)
 
@@ -8,12 +8,6 @@ This document holds milestones and endgame systems deferred beyond the Stages 1�
 - **Auto-Docking Autopilot:** A docking computer that flies the shuttle into the rotating station bay and onto its pad. It must be a distinct mode that owns the controls while engaged, rather than a second stabilization layer competing with Flight Assist. (Stage 3's Drift Hold / Attitude Hold autopilot was prototyped and removed for that reason; Flight Assist alone governs an unattended ship.)
 - **Coupled Atmosphere, Fire & Suction Hazards:** Multi-compartment ship O2 tracking, electrical/coolant fires depleting cabin O2 and escalating hull heat, directional hull-breach vacuum suction forces on unlatched crew, and helmet O2 depletion timers.
 - **Expanded Cockpit & Visor Presentation:** Full cockpit scanner globes, target holo-displays, canopy projectors, comms/navigation MFD menus, visor breach distortion/frost/crack shaders, depressurization audio cues, and decorative station observation lounges / animated cargo docks.
-
-## Stage 5: 3D Galaxy Map, Hyperspace Jumps & Stellar Forge
-
-- **Deliverable:** 3D Galaxy Map, procedural Stellar Forge generator producing a 50-star cluster with varied spectral classes (covering `O, B, A, F, G, K, M`, white dwarfs, neutron stars, and black holes) and orbital layouts, Galactic Boxel Frame (hierarchical spatial octree addressing real-scale ~400B star systems in `ly` without floating-point precision loss), Hyperspace jump sequence, and stellar corona Fuel Scooping.
-- **Gameplay Gate:** Player opens the 3D Galaxy Map, plots a route across the 50-star procedural cluster, charges FSD, executes a continuous Hyperspace jump arriving in Supercruise at the target star's exclusion margin (thermal/gravity safety radius) without loading screens, skims the corona to Fuel Scoop while balancing thermal buildup, and continues multi-hop exploration.
-- **Exit Criteria:** Gate passes when headless Stellar Forge determinism tests (identical seed yields identical 50-star cluster properties), fuel-consumption/jump-range tests, and Fuel Scooping thermal-equilibrium unit tests pass (`godot --headless --path . -s res://tests/run_tests.gd`); the Stage 5 `.tscn` instantiates with zero script or load errors; and all four Debug HUD fields update without errors.
 
 ## Stage 6: Core Sandbox Careers
 
