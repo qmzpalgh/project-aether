@@ -76,6 +76,9 @@ var flight_assist_enabled: bool = true
 var rotational_correction_enabled: bool = true
 var rotational_correction_active: bool = false
 
+## Stage 3 power scaling (ENG pips x reactor capacity); 1.0 reproduces Stage 2 exactly.
+var thrust_multiplier: float = 1.0
+
 var last_linear_accel_body: Vector3 = Vector3.ZERO
 var last_thrust_utilization_body: Vector3 = Vector3.ZERO
 
@@ -118,17 +121,31 @@ func set_rotational_correction(enabled: bool) -> void:
 	rotational_correction_enabled = enabled
 
 
+func set_thrust_multiplier(m: float) -> void:
+	thrust_multiplier = clampf(m, 0.0, 2.0)
+
+
+## Returns peak per-axis thruster utilization in [0, 1] from the last step.
+func get_thrust_utilization() -> float:
+	var u := last_thrust_utilization_body.abs()
+	return clampf(maxf(u.x, maxf(u.y, u.z)), 0.0, 1.0)
+
+
 func get_max_linear_accel_body(dir_sign: Vector3) -> Vector3:
 	var z_thrust := THRUST_FORWARD_N if dir_sign.z <= 0.0 else THRUST_REVERSE_N
 	return Vector3(
 		THRUST_LATERAL_N / MASS_KG,
 		THRUST_VERTICAL_N / MASS_KG,
 		z_thrust / MASS_KG
-	)
+	) * thrust_multiplier
 
 
 func get_max_angular_accel_body() -> Vector3:
-	return Vector3(TORQUE_PITCH_NM, TORQUE_YAW_NM, TORQUE_ROLL_NM) / INERTIA_TENSOR_DIAG
+	return (
+		Vector3(TORQUE_PITCH_NM, TORQUE_YAW_NM, TORQUE_ROLL_NM)
+		/ INERTIA_TENSOR_DIAG
+		* thrust_multiplier
+	)
 
 
 func get_linear_velocity_body() -> Vector3:
@@ -215,7 +232,7 @@ func step(
 			cmd_lin.x * FA_MAX_STRAFE_SPEED_MPS,
 			cmd_lin.y * FA_MAX_HEAVE_SPEED_MPS,
 			cmd_lin.z * z_cap
-		)
+		) * thrust_multiplier
 		var vel_error_body := (v_ref_body + target_rel_vel_body) - vel_body
 		var desired_accel_body := vel_error_body * FA_LINEAR_GAIN + a_cent_ff_body
 		var pos_bounds := get_max_linear_accel_body(Vector3(1.0, 1.0, 1.0))
@@ -236,9 +253,9 @@ func step(
 	last_linear_accel_body = accel_body
 	var util_denom := get_max_linear_accel_body(accel_body)
 	last_thrust_utilization_body = Vector3(
-		accel_body.x / util_denom.x,
-		accel_body.y / util_denom.y,
-		accel_body.z / util_denom.z
+		accel_body.x / maxf(util_denom.x, 1e-6),
+		accel_body.y / maxf(util_denom.y, 1e-6),
+		accel_body.z / maxf(util_denom.z, 1e-6)
 	)
 
 	var alpha_body := Vector3.ZERO
@@ -260,7 +277,7 @@ func step(
 			cmd_ang.x * TORQUE_PITCH_NM,
 			cmd_ang.y * TORQUE_YAW_NM,
 			cmd_ang.z * TORQUE_ROLL_NM
-		)
+		) * thrust_multiplier
 		var i_omega := INERTIA_TENSOR_DIAG * angular_velocity_body
 		var gyro := angular_velocity_body.cross(i_omega)
 		alpha_body = (torque_body - gyro) / INERTIA_TENSOR_DIAG

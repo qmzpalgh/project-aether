@@ -1,7 +1,8 @@
 class_name ShuttleController
 extends Node
-## Stage 2 Shuttle flight, single-World3D active-grid isolation, hull collision guard,
-## docking/undocking momentum handoff, diegetic cockpit MFDs, and Vanity Camera integration.
+## Shuttle flight, single-World3D active-grid isolation, hull collision guard, docking/undocking
+## momentum handoff, diegetic cockpit MFDs, and Vanity Camera integration (Stage 2), plus ship
+## power / thermal / module systems (Stage 3).
 
 const Vector3dScript := preload("res://src/core/math/vector3d.gd")
 const RotatingFrameScript := preload("res://src/core/physics/rotating_frame.gd")
@@ -14,15 +15,21 @@ const VanityCameraModelScript := preload("res://src/core/camera/vanity_camera_mo
 const PhysicsGridNodeScript := preload("res://src/physics/physics_grid_node.gd")
 const GridManagerScript := preload("res://src/physics/grid_manager.gd")
 const VehicleVanityCameraScript := preload("res://src/entities/vehicle_vanity_camera.gd")
+const ShipSystemsModelScript := preload("res://src/core/systems/ship_systems_model.gd")
+const ShipModuleNodeScript := preload("res://src/entities/ship_module_node.gd")
 
 const HULL_COLLIDER_SIZE := Vector3(6.8, 5.5, 20.2)
 const HULL_COLLIDER_OFFSET := Vector3(0.0, -1.05, 0.2)
 const LAYER_STATION_STATIC := 1
 const CANOPY_HUD_DEPTH_M := 2.05
+## Keeps the single-step auto-vent notice readable on the HUD.
+const AUTO_VENT_NOTICE_S := 4.0
 
 var flight_model: ShuttleFlightModelScript = null
 var docking_controller: DockingControllerScript = null
 var combat_lockout: CombatLockoutScript = null
+var ship_systems: ShipSystemsModelScript = null
+var ship_module_nodes: Dictionary = {}
 
 var scene_root: Node3D = null
 var grid_manager: GridManagerScript = null
@@ -66,12 +73,20 @@ var _boresight_reticle: Node3D = null
 var _prograde_marker: Node3D = null
 var _retrograde_marker: Node3D = null
 
+var _stage3_enabled: bool = false
+var _auto_vent_notice_s: float = 0.0
+var _power_mfd_label: Label3D = null
+var _thermal_mfd_label: Label3D = null
+var _engineering_status_panel: Label3D = null
+var _silent_running_console: Node = null
+
 
 func _init() -> void:
 	process_physics_priority = -10
 	flight_model = ShuttleFlightModelScript.new()
 	docking_controller = DockingControllerScript.new()
 	combat_lockout = CombatLockoutScript.new()
+	ship_systems = ShipSystemsModelScript.new()
 	combat_lockout.set_docked_safe_zone(true)
 	combat_lockout.set_pilot_seated(false)
 	combat_lockout.set_vanity_camera_active(false)
@@ -151,6 +166,17 @@ func setup(
 	_setup_done = true
 
 
+## Binds Stage 3 Engineering modules, power / thermal MFDs, status panel, and wall consoles.
+func setup_stage3(build_result: Dictionary) -> void:
+	_stage3_enabled = true
+	ship_module_nodes = build_result.get("ship_modules", {})
+	_power_mfd_label = build_result.get("power_mfd_label", null) as Label3D
+	_thermal_mfd_label = build_result.get("thermal_mfd_label", null) as Label3D
+	_engineering_status_panel = build_result.get("engineering_status_panel", null) as Label3D
+	_silent_running_console = build_result.get("silent_running_console", null) as Node
+	_refresh_telemetry_and_hud()
+
+
 ## Injects the SpokeTram node so its physics sync is isolated while StationGrid shifts in World3D.
 func set_spoke_tram(p_tram: Node) -> void:
 	spoke_tram = p_tram
@@ -160,6 +186,8 @@ func set_spoke_tram(p_tram: Node) -> void:
 func step_simulation(delta: float) -> void:
 	if delta <= 0.0:
 		return
+
+	flight_model.set_thrust_multiplier(ship_systems.power.get_thrust_multiplier())
 
 	station_angle_rad = fmod(station_angle_rad + _station_omega * delta, TAU)
 	var station_basis_sys := DockingControllerScript.compute_station_basis(
@@ -236,6 +264,8 @@ func step_simulation(delta: float) -> void:
 		_guard_hull_collision(prev_pos_d, prev_orient, station_basis_sys)
 		_apply_undocked_world_transforms(station_basis_sys)
 		_update_clamp_jaws(delta, false)
+
+	_step_ship_systems(delta)
 
 	if vanity_camera != null and vanity_camera.model.mode != VanityCameraModelScript.CameraMode.FREE_ORBIT_DRONE:
 		vanity_camera.step_camera(delta)
@@ -464,6 +494,76 @@ func get_vanity_camera() -> VehicleVanityCameraScript:
 	return vanity_camera
 
 
+func is_stage3_enabled() -> bool:
+	return _stage3_enabled
+
+
+func toggle_silent_running() -> bool:
+	var silent := ship_systems.toggle_silent_running()
+	_refresh_telemetry_and_hud()
+	return silent
+
+
+func is_silent_running() -> bool:
+	return ship_systems.silent_running
+
+
+func add_pip(pool: int) -> bool:
+	var ok := ship_systems.add_pip(pool)
+	_refresh_telemetry_and_hud()
+	return ok
+
+
+func reset_pips() -> void:
+	ship_systems.reset_pips()
+	_refresh_telemetry_and_hud()
+
+
+func get_pips() -> Array:
+	return ship_systems.power.pips.duplicate()
+
+
+func debug_damage_module(id: String = "reactor_core", amount: float = 0.55) -> bool:
+	var ok := ship_systems.damage_module(id, amount)
+	_refresh_telemetry_and_hud()
+	return ok
+
+
+func get_ship_heat_percent() -> float:
+	return ship_systems.thermal.get_heat_percent()
+
+
+func get_systems_snapshot() -> ShipSystemsModelScript.SystemsSnapshot:
+	return ship_systems.build_snapshot()
+
+
+func get_ship_systems() -> ShipSystemsModelScript:
+	return ship_systems
+
+
+func get_module_node(id: String) -> ShipModuleNodeScript:
+	return ship_module_nodes.get(id, null) as ShipModuleNodeScript
+
+
+## Inertial apparent acceleration felt inside the hull (ShuttleGrid axes == body axes undocked).
+func get_interior_apparent_accel_local() -> Vector3:
+	if docking_controller.is_free_flying():
+		return -flight_model.last_linear_accel_body
+	return Vector3.ZERO
+
+
+func get_systems_status_text() -> String:
+	return "PWR %s" % ship_systems.power.format_pips()
+
+
+func get_thermal_warning_text() -> String:
+	var warning := ship_systems.build_snapshot().warning_text
+	if _auto_vent_notice_s > 0.0 and not ship_systems.auto_vented_last_step:
+		var notice := "AUTO-VENT: SILENT RUNNING DISENGAGED"
+		return notice if warning.is_empty() else "%s | %s" % [warning, notice]
+	return warning
+
+
 func get_flight_status_text() -> String:
 	var fa_str := "FA ON" if flight_model.flight_assist_enabled else "FA OFF"
 	var rc_str := "RC OFF"
@@ -477,6 +577,16 @@ func get_flight_status_text() -> String:
 		docking_controller.get_state_name(),
 		flight_model.linear_velocity_sys.length(),
 	]
+
+
+func _step_ship_systems(delta: float) -> void:
+	var utilization := (
+		flight_model.get_thrust_utilization() if docking_controller.is_free_flying() else 0.0
+	)
+	ship_systems.step(delta, utilization)
+	_auto_vent_notice_s = maxf(_auto_vent_notice_s - delta, 0.0)
+	if ship_systems.auto_vented_last_step:
+		_auto_vent_notice_s = AUTO_VENT_NOTICE_S
 
 
 func _sync_flight_model_to_docked_pad() -> void:
@@ -714,6 +824,7 @@ func _refresh_telemetry_and_hud() -> void:
 		station_angle_rad
 	)
 	_update_diegetic_mfds()
+	_update_stage3_displays()
 	_update_canopy_vector_hud()
 	if _pilot_seated and pilot_player != null and pilot_player.has_method("refresh_seated_hud"):
 		pilot_player.call("refresh_seated_hud")
@@ -755,6 +866,34 @@ func _update_diegetic_mfds() -> void:
 		_cockpit_sys_mfd_label.text = (
 			"SYSTEMS | G: %.2fg\nCAM: %s\n%s\nTGT: %s"
 			% [grav_g, cam_name, combat_lockout.get_lockout_status_text(), target_str]
+		)
+
+
+func _update_stage3_displays() -> void:
+	if not _stage3_enabled:
+		return
+
+	for id in ship_module_nodes:
+		var node := ship_module_nodes[id] as ShipModuleNodeScript
+		if node != null:
+			node.apply_state(ship_systems.get_module(id))
+
+	var modules_text := ship_systems.format_mfd_modules()
+	if _power_mfd_label != null:
+		_power_mfd_label.text = "POWER | CAP %d%%\n%s\nTHRUST x%.2f" % [
+			roundi(ship_systems.power.capacity_factor * 100.0),
+			ship_systems.power.format_pips(),
+			ship_systems.power.get_thrust_multiplier(),
+		]
+	if _thermal_mfd_label != null:
+		_thermal_mfd_label.text = "%s\n%s" % [ship_systems.format_mfd_thermal(), modules_text]
+	if _engineering_status_panel != null:
+		_engineering_status_panel.text = "ENGINEERING STATUS\n%s" % modules_text
+
+	if _silent_running_console != null:
+		_silent_running_console.set(
+			"prompt_text",
+			"[F] Silent Running (%s)" % ("ON" if ship_systems.silent_running else "OFF")
 		)
 
 

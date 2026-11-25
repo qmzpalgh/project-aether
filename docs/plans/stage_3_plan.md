@@ -1,6 +1,8 @@
 # Stage 3 Implementation Plan: Ship Systems, Thermal Loop & Localized Module Repair
 
-**Scope Lock (Gate Discipline):** Implement **ONLY Stage 3**: Scalar Power Distributor (`SYS` / `ENG` / `WEP`, 8 pips), hull thermal loop with radiator vents and **Silent Running**, localized Engineering module damage/repair state machines (debug + thermal-overload faults), physicalized Engineering Bay modules with sparking hazards, diegetic cockpit power/thermal MFDs, toggleable flight autopilot (Drift Hold / Attitude Hold) so the pilot can leave the seat mid-flight, the handheld **Arc Welder** repair tool, Stage 3 `DebugHUD` (live `Ship Heat %`), and Stage 3 `tests/verify_scene.gd`.
+**Scope Lock (Gate Discipline):** Implement **ONLY Stage 3**: Scalar Power Distributor (`SYS` / `ENG` / `WEP`, 8 pips), hull thermal loop with radiator vents and **Silent Running**, localized Engineering module damage/repair state machines (debug + thermal-overload faults), physicalized Engineering Bay modules with sparking hazards, diegetic cockpit power/thermal MFDs, unattended flight under the pilot's existing Flight Assist setting so the pilot can leave the seat mid-flight, the handheld **Arc Welder** repair tool, Stage 3 `DebugHUD` (live `Ship Heat %`), and Stage 3 `tests/verify_scene.gd`.
+
+> **Amendment (post play-test):** The Drift Hold / Attitude Hold autopilot originally specified here was removed because it conflicted with Flight Assist. Flight Assist alone governs an unattended ship: FA ON brakes to rest and stops rotation; FA OFF coasts. Leaving or taking the seat never changes it. An auto-docking autopilot is deferred to [ROADMAP.md](../../ROADMAP.md).
 
 Do **NOT** implement Stage 4+ mechanics: no Supercruise/FSD spool, no Keplerian rails, no star system, no moon, no SRV, no O2/fire/hull-breach simulation, no weapons/shields, no high-poly models or custom shaders.
 
@@ -21,20 +23,19 @@ Do **NOT** implement Stage 4+ mechanics: no Supercruise/FSD spool, no Keplerian 
 - `Create`: `src/core/systems/thermal_model.gd` (`class_name ThermalModel`)
 - `Create`: `src/core/systems/ship_systems_model.gd` (`class_name ShipSystemsModel`)
 - `Create`: `src/core/systems/arc_welder_model.gd` (`class_name ArcWelderModel`)
-- `Create`: `src/core/flight/flight_autopilot.gd` (`class_name FlightAutopilot`)
 - `Modify`: `src/core/flight/shuttle_flight_model.gd` (additive `thrust_multiplier`, §4.7 — default `1.0` MUST keep every Stage 2 test byte-for-byte passing)
 - `Modify`: `src/core/telemetry/debug_hud_snapshot.gd` (additive optional `systems_status`, `tool_status`, `thermal_warning_text`, §4.8)
-- `Create`: `tests/test_power_distributor.gd`, `tests/test_thermal_loop.gd`, `tests/test_module_repair.gd`, `tests/test_autopilot_and_welder.gd`
+- `Create`: `tests/test_power_distributor.gd`, `tests/test_thermal_loop.gd`, `tests/test_module_repair.gd`, `tests/test_arc_welder_and_thrust.gd`
 - **Must NOT Touch:** `src/core/math/`, `src/core/physics/`, `src/core/camera/`, `src/core/flight/docking_controller.gd`, `src/core/flight/seat_transition_model.gd`, all pre-existing `tests/*.gd`, `project.godot`, `src/physics/`, `src/entities/`, `src/ui/`, `scenes/`.
 - **Headless Constraint:** Zero `SceneTree`/`Node` dependencies under `src/core/`; every script extends `RefCounted`.
 
-### Worker 2 (`godot-scene`) — Godot Scene, Interior Modules, MFDs, Autopilot Wiring, Arc Welder & Scene Verifier
+### Worker 2 (`godot-scene`) — Godot Scene, Interior Modules, MFDs, Arc Welder & Scene Verifier
 - `Modify`: `project.godot` (§3)
 - `Modify`: `src/physics/shuttle_builder.gd` (backwards-compatible `enable_stage3_systems: bool = false`, §5.1)
 - `Create`: `src/entities/ship_module_node.gd` (`class_name ShipModuleNode`, §5.2)
 - `Create`: `src/entities/arc_welder_tool.gd` (`class_name ArcWelderTool`, §5.4)
-- `Modify`: `src/entities/shuttle_controller.gd` (owns `ShipSystemsModel` + `FlightAutopilot`, §5.3)
-- `Modify`: `src/entities/player_controller.gd` (tool input, pip/silent/autopilot routing, apparent-accel while unseated, §5.5)
+- `Modify`: `src/entities/shuttle_controller.gd` (owns `ShipSystemsModel`, §5.3)
+- `Modify`: `src/entities/player_controller.gd` (tool input, pip/silent routing, apparent-accel while unseated, §5.5)
 - `Modify`: `src/ui/debug_hud.gd` (optional `SystemsStatusLabel`, `ToolStatusLabel`, `ThermalWarningLabel`, §5.6)
 - `Create`: `src/physics/stage3_systems.gd` (`class_name Stage3Systems`), `scenes/stage3_systems.tscn` (§5.7)
 - `Modify`: `tests/verify_scene.gd` (verify `res://scenes/stage3_systems.tscn`, §6.2)
@@ -57,10 +58,9 @@ Do **NOT** implement Stage 4+ mechanics: no Supercruise/FSD spool, no Keplerian 
    - `power_distributor.gd`, `ship_module.gd`, `arc_welder_model.gd` → (no intra-project preloads)
    - `thermal_model.gd` → (no intra-project preloads)
    - `ship_systems_model.gd` → `power_distributor.gd`, `ship_module.gd`, `thermal_model.gd`
-   - `flight_autopilot.gd` → `shuttle_flight_model.gd`
    - `ship_module_node.gd` → `ship_module.gd`, `debug_materials.gd`
    - `arc_welder_tool.gd` → `arc_welder_model.gd`, `ship_module_node.gd`
-   - `shuttle_controller.gd` → Stage 2 preloads + `ship_systems_model.gd`, `flight_autopilot.gd`, `ship_module_node.gd`
+   - `shuttle_controller.gd` → Stage 2 preloads + `ship_systems_model.gd`, `ship_module_node.gd`
    - `player_controller.gd` → Stage 2 preloads + `arc_welder_tool.gd`
    - `stage3_systems.gd` → Stage 2 scene preloads + `arc_welder_tool.gd`, `ship_module_node.gd`
 4. Never call `Vector3d.div_scalar(s)` with `|s| <= 1e-5`.
@@ -73,7 +73,7 @@ Do **NOT** implement Stage 4+ mechanics: no Supercruise/FSD spool, no Keplerian 
 Preserve everything from Stage 2 (`config_version=5`, Jolt, `3d/default_gravity=0.0`, layers 1–7, all 24 `[input]` actions).
 - `[application]`: `run/main_scene="res://scenes/stage3_systems.tscn"`
 - `[layer_names]`: add `3d_physics/layer_8="ShipModule"` (bit value `128`).
-- `[input]` — add 10 Stage 3 actions, same serialization as existing actions (`"deadzone": 0.2`, `"device":-1`, `InputEventKey` with `physical_keycode`, `keycode:0`):
+- `[input]` — add 8 Stage 3 actions, same serialization as existing actions (`"deadzone": 0.2`, `"device":-1`, `InputEventKey` with `physical_keycode`, `keycode:0`):
 
 | Action | Key | `physical_keycode` |
 |---|---|---|
@@ -82,13 +82,11 @@ Preserve everything from Stage 2 (`config_version=5`, Jolt, `3d/default_gravity=
 | `pip_wep` | `3` | `51` |
 | `pip_reset` | `4` | `52` |
 | `toggle_silent_running` | `X` | `88` |
-| `toggle_autopilot` | `H` | `72` |
-| `cycle_autopilot_mode` | `U` | `85` |
 | `toggle_arc_welder` | `G` | `71` |
 | `fire_tool` | `R` | `82` |
 | `debug_damage_module` | `P` | `80` |
 
-Total: 34 actions.
+Total: 32 actions.
 
 ---
 
@@ -171,18 +169,8 @@ Lumped single-node hull thermal sink with linear radiator conductance (analytic 
   - `func get_arc_heat_w() -> float` → `ARC_HEAT_W if firing else 0.0`.
   - `func format_status(target_text: String = "") -> String` → `"ARC WELDER: %s | Battery %d%%%s"` with `HOLSTERED` / `READY` / `WELDING` and optional `" | Target: <target_text>"`.
 
-### 4.6 `src/core/flight/flight_autopilot.gd` (`class_name FlightAutopilot extends RefCounted`)
-- Preload `ShuttleFlightModelScript`.
-- `enum Mode { OFF, DRIFT_HOLD, ATTITUDE_HOLD }`; `DEFAULT_ENGAGE_MODE := Mode.DRIFT_HOLD`.
-- Constants: `ATTITUDE_GAIN := 2.0` (rad/s per rad of error), `ATTITUDE_DEADBAND_RAD := 0.002`.
-- Properties: `mode: int = OFF`, `selected_mode: int = DRIFT_HOLD`, `hold_basis: Basis`, `hold_velocity_sys: Vector3`.
-- Methods:
-  - `func engage(model: ShuttleFlightModelScript, p_mode: int = -1) -> void`: `p_mode < 0` → use `selected_mode`; captures `hold_basis = model.orientation.orthonormalized()`, `hold_velocity_sys = model.linear_velocity_sys`; forces `model.set_flight_assist(true)`.
-  - `func disengage() -> void`, `func toggle(model) -> bool` (returns engaged), `func cycle_mode() -> int` (`DRIFT_HOLD` ↔ `ATTITUDE_HOLD`; if engaged switches live and keeps captured hold values), `func is_engaged() -> bool`, `func get_mode_name() -> String` (`"OFF"`, `"DRIFT HOLD"`, `"ATTITUDE HOLD"`).
-  - `func compute_control(model: ShuttleFlightModelScript) -> ShuttleFlightModelScript.FlightControlInput`: returns zero input when `OFF`. Otherwise:
-    - **Attitude:** `q_err = (hold_basis * model.orientation.orthonormalized().inverse()).get_rotation_quaternion()` (shortest path: negate if `w < 0`); axis-angle → `err_sys`; `err_body = model.orientation.inverse() * err_sys`; if `err_body.length() < ATTITUDE_DEADBAND_RAD` → `0`; `target_rate_body = err_body * ATTITUDE_GAIN`; `angular_cmd = target_rate_body / Vector3(FA_MAX_PITCH_RATE, FA_MAX_YAW_RATE, FA_MAX_ROLL_RATE)` clamped `[-1, 1]`.
-    - **Linear:** `DRIFT_HOLD`: `v_body = model.orientation.inverse() * hold_velocity_sys`; `linear_cmd = Vector3(v.x / FA_MAX_STRAFE, v.y / FA_MAX_HEAVE, v.z / (FA_MAX_FORWARD if v.z < 0 else FA_MAX_REVERSE)) / model.thrust_multiplier` clamped `[-1, 1]`. `ATTITUDE_HOLD`: `linear_cmd = Vector3.ZERO` (FA ON brakes relative drift to rest).
-  - `func format_status() -> String` → `"AUTOPILOT: <mode name>"` (+ `" (SEL: <selected>)"` when OFF).
+### 4.6 *(Removed)*
+The flight autopilot was removed; see the Amendment above.
 
 ### 4.7 `src/core/flight/shuttle_flight_model.gd` (Additive Stage 3 Field)
 - Add `var thrust_multiplier: float = 1.0` (clamped `[0.0, 2.0]` via `set_thrust_multiplier(m: float) -> void`).
@@ -203,9 +191,9 @@ Lumped single-node hull thermal sink with linear radiator conductance (analytic 
 - When `true`:
   - **Replace** the orange static `ReactorCore`, `RadiatorManifoldPort`, `RadiatorManifoldStbd` with `ShipModuleNode` bodies at the identical positions/sizes (`ReactorCore` `(0,-0.1,4.2)` `1.8×2.8×1.8`; `RadiatorManifoldPort` `(-3.2,-0.2,4.2)` `0.4×2.0×3.0`; `RadiatorManifoldStbd` `(3.2,-0.2,4.2)` `0.4×2.0×3.0`) and add `PowerConduit` at `(2.4,-0.4,6.0)` size `1.0×1.8×1.2` (mirrors `FSDHousing`). Module ids per §4.4. Update `ReactorLabel` text to `"REACTOR CORE"`.
   - Add `EngineeringStatusPanel` `Label3D` on the Engineering/Cargo bulkhead facing aft at `(0.0, 0.6, 1.62)`.
-  - Cockpit: add `CockpitPowerMfdLabel` (pips) and `CockpitThermalMfdLabel` (heat/vents/modules/autopilot) `Label3D`s on the console beside the existing three MFDs, plus a Green `InteractableConsole` `SilentRunningConsole` (`console_id = "silent_running"`) and `AutopilotConsole` (`console_id = "autopilot"`) reachable while standing in the cockpit (so a standing player can also toggle).
+  - Cockpit: add `CockpitPowerMfdLabel` (pips) and `CockpitThermalMfdLabel` (heat/vents/modules) `Label3D`s on the console beside the existing three MFDs, plus a Green `InteractableConsole` `SilentRunningConsole` (`console_id = "silent_running"`) reachable while standing in the cockpit (so a standing player can also toggle).
   - ZERO `CSGShape3D` nodes in `ShuttleGrid`.
-  - Return dictionary adds: `"ship_modules"` (Dictionary id → `ShipModuleNode`), `"power_mfd_label"`, `"thermal_mfd_label"`, `"engineering_status_panel"`, `"silent_running_console"`, `"autopilot_console"`.
+  - Return dictionary adds: `"ship_modules"` (Dictionary id → `ShipModuleNode`), `"power_mfd_label"`, `"thermal_mfd_label"`, `"engineering_status_panel"`, `"silent_running_console"`.
 
 ### 5.2 `src/entities/ship_module_node.gd` (`class_name ShipModuleNode extends StaticBody3D`)
 - `setup(p_module_id: String, size: Vector3, material: Material) -> void`; collision layer `2 | 16 | 128` (`ShuttleStatic | Interactive | ShipModule`), `BoxShape3D` collider + `MeshInstance3D` (`BoxMesh`).
@@ -215,15 +203,15 @@ Lumped single-node hull thermal sink with linear radiator conductance (analytic 
 - `apply_state(module: ShipModule) -> void` (called by `ShuttleController` each step), `is_sparking() -> bool`, `get_module_id() -> String`, `StatusLabel` `Label3D` above the casing showing `module.format_status()`.
 
 ### 5.3 `src/entities/shuttle_controller.gd`
-- Owns `var ship_systems: ShipSystemsModel` and `var autopilot: FlightAutopilot` (created in `_init`), and `var ship_module_nodes: Dictionary`.
+- Owns `var ship_systems: ShipSystemsModel` (created in `_init`) and `var ship_module_nodes: Dictionary`.
 - `setup(...)` gains backward-compatible optional arg / or new `setup_stage3(build_result: Dictionary) -> void` binding module nodes, MFD labels, consoles. When never called, Stage 2 behavior is unchanged except the always-on systems sim (heat is computed; HUD shows it).
 - `step_simulation(delta)` additions (each frame, docked or not):
   1. `flight_model.set_thrust_multiplier(ship_systems.power.get_thrust_multiplier())`.
-  2. Free flight: if `autopilot.is_engaged()` and no test override and (pilot unseated **or** player input is zero) → `ctrl = autopilot.compute_control(flight_model)`; any non-zero seated player input disengages the autopilot (manual override).
+  2. Free flight: control is the test override, else the pilot's input (neutral while unseated), so FA ON brakes to rest and FA OFF coasts.
   3. `ship_systems.step(delta, flight_model.get_thrust_utilization() if undocked else 0.0)` (add welder heat via `ship_systems.external_heat_w` set by the tool before the step).
-  4. Push module states into nodes, refresh `CockpitPowerMfdLabel` (`power.format_pips()` + thrust multiplier + capacity), `CockpitThermalMfdLabel` (`format_mfd_thermal()` + autopilot status), `EngineeringStatusPanel` (`format_mfd_modules()`).
-- `set_pilot_seated(false)` while `docking_controller.is_free_flying()` and autopilot OFF → `autopilot.engage(flight_model)` (default `DRIFT_HOLD`, FA forced ON). Docking (`DOCKED`) disengages autopilot.
-- Hooks: `toggle_silent_running() -> bool`, `is_silent_running() -> bool`, `add_pip(pool: int) -> bool`, `reset_pips() -> void`, `get_pips() -> Array`, `toggle_autopilot() -> bool`, `cycle_autopilot_mode() -> int`, `is_autopilot_engaged() -> bool`, `get_autopilot_mode_name() -> String`, `debug_damage_module(id: String = "reactor_core", amount: float = 0.55) -> bool`, `get_ship_heat_percent() -> float`, `get_systems_snapshot()`, `get_ship_systems()`, `get_module_node(id) -> ShipModuleNode`, `get_interior_apparent_accel_local() -> Vector3` (`-last_linear_accel_body` while free flying, else `Vector3.ZERO`; ShuttleGrid axes == body axes when undocked), `get_systems_status_text() -> String` (`"PWR " + format_pips() + " | " + autopilot.format_status()`), `get_thermal_warning_text() -> String`.
+  4. Push module states into nodes, refresh `CockpitPowerMfdLabel` (`power.format_pips()` + thrust multiplier + capacity), `CockpitThermalMfdLabel` (`format_mfd_thermal()` + `format_mfd_modules()`), `EngineeringStatusPanel` (`format_mfd_modules()`).
+- `set_pilot_seated()` never changes Flight Assist.
+- Hooks: `toggle_silent_running() -> bool`, `is_silent_running() -> bool`, `add_pip(pool: int) -> bool`, `reset_pips() -> void`, `get_pips() -> Array`, `debug_damage_module(id: String = "reactor_core", amount: float = 0.55) -> bool`, `get_ship_heat_percent() -> float`, `get_systems_snapshot()`, `get_ship_systems()`, `get_module_node(id) -> ShipModuleNode`, `get_interior_apparent_accel_local() -> Vector3` (`-last_linear_accel_body` while free flying, else `Vector3.ZERO`; ShuttleGrid axes == body axes when undocked), `get_systems_status_text() -> String` (`"PWR " + format_pips()`), `get_thermal_warning_text() -> String`.
 
 ### 5.4 `src/entities/arc_welder_tool.gd` (`class_name ArcWelderTool extends Node3D`)
 - Child of the player `Camera3D` at local `(0.28, -0.22, -0.45)`: greybox Green handle box `0.08×0.10×0.30` + nozzle cylinder; `ArcFlash` `OmniLight3D` + `CPUParticles3D` visible only while firing. Hidden when holstered.
@@ -233,8 +221,8 @@ Lumped single-node hull thermal sink with linear radiator conductance (analytic 
 
 ### 5.5 `src/entities/player_controller.gd`
 - Creates an `ArcWelderTool` under its camera when `setup_stage3(tool_enabled := true)` is called (Stage 1/2 never call it → unchanged).
-- Input routing (standing **or** seated unless noted): `pip_sys`/`pip_eng`/`pip_wep`/`pip_reset` → `shuttle_controller.add_pip/reset_pips`; `toggle_silent_running`; `toggle_autopilot`; `cycle_autopilot_mode`; `debug_damage_module` (reactor `0.55`). Standing only: `toggle_arc_welder`, `fire_tool` (held). Tool is auto-holstered on seat entry.
-- While standing inside `ShuttleGrid` and the shuttle is free flying, add `shuttle_controller.get_interior_apparent_accel_local()` to the locomotion gravity acceleration (zero under Drift Hold; linear-thrust apparent gravity otherwise); HUD gravity reflects it.
+- Input routing (standing **or** seated unless noted): `pip_sys`/`pip_eng`/`pip_wep`/`pip_reset` → `shuttle_controller.add_pip/reset_pips`; `toggle_silent_running`; `debug_damage_module` (reactor `0.55`). Standing only: `toggle_arc_welder`, `fire_tool` (held). Tool is auto-holstered on seat entry.
+- While standing inside `ShuttleGrid` and the shuttle is free flying, add `shuttle_controller.get_interior_apparent_accel_local()` to the locomotion gravity acceleration (zero while coasting; linear-thrust apparent gravity otherwise); HUD gravity reflects it.
 - Stage 3 HUD fields: `snap.ship_heat_percent = shuttle_controller.get_ship_heat_percent()` whenever the player is inside `ShuttleGrid` or seated (otherwise `-1` → `N/A`), `systems_status`, `thermal_warning_text`, `tool_status` (helmet visor tool telemetry).
 - Hooks for verification: `get_arc_welder_tool() -> ArcWelderTool`, `set_test_tool_trigger(held: bool) -> void`.
 
@@ -242,7 +230,7 @@ Lumped single-node hull thermal sink with linear radiator conductance (analytic 
 - Keep all Stage 1/2 labels. Add `SystemsStatusLabel`, `ThermalWarningLabel` (orange-red font color, hidden when empty), `ToolStatusLabel` (hidden when empty). Getters: `get_systems_status_text()`, `get_thermal_warning_text()`, `get_tool_status_text()`.
 
 ### 5.7 `scenes/stage3_systems.tscn` & `src/physics/stage3_systems.gd`
-- Same node layout as `stage2_flight.tscn` (copy it; root `Stage3Systems` with script `stage3_systems.gd`). `Stage3Systems.build_stage3()` mirrors `Stage2Flight.build_stage2()` but calls `ShuttleBuilder.build(shuttle_grid, true, true)`, `shuttle_controller.setup_stage3(result)`, `player.setup_stage3(true)`, wires `SilentRunningConsole`/`AutopilotConsole` `interacted` signals, and adds an Engineering Bay `OmniLight3D`.
+- Same node layout as `stage2_flight.tscn` (copy it; root `Stage3Systems` with script `stage3_systems.gd`). `Stage3Systems.build_stage3()` mirrors `Stage2Flight.build_stage2()` but calls `ShuttleBuilder.build(shuttle_grid, true, true)`, `shuttle_controller.setup_stage3(result)`, `player.setup_stage3(true)`, wires the `SilentRunningConsole` `interacted` signal, and adds an Engineering Bay `OmniLight3D`.
 - Player spawn: standing in the cockpit at the `PilotStandAnchor` (shuttle-local `(0.0, -0.60, -6.1)` + eye offset consistent with Stage 2) facing the seat, Mag-Boots requested, shuttle `DOCKED`.
 
 ---
@@ -267,22 +255,20 @@ All pre-existing Stage 1 + Stage 2 tests MUST pass unmodified, plus ≥16 new te
    - `test_welding_flag_and_sparks_suppressed`.
    - `test_thermal_overload_damages_modules`: pinning heat at 140% (`thermal.set_heat_percent(140.0)` before each of 100 steps of `dt = 0.1`, measuring damage in the overload stage) for 10 s reduces reactor integrity by `0.0005*40*0.55*1.0*10 = 0.11` (±1e-3); radiator by half that.
    - `test_reactor_and_radiator_damage_feed_back_into_power_and_cooling`: damaged reactor → capacity 0.6 → lower thrust multiplier & pip heat, extra 120 kW leak heat; damaged radiator lowers equilibrium conductance.
-4. **`tests/test_autopilot_and_welder.gd` (5):**
-   - `test_drift_hold_preserves_velocity_and_attitude`: model moving `(0,0,-40)` with spin disturbance; after 10 s, |v − hold| < 0.5 m/s, attitude error < 1°.
-   - `test_attitude_hold_brakes_drift_and_holds_heading`: velocity → < 0.5 m/s, attitude error < 1°.
-   - `test_autopilot_toggle_cycle_and_fa_forced_on`.
+4. **`tests/test_arc_welder_and_thrust.gd` (3):**
+   - `test_unattended_flight_assist_holds_or_coasts`: neutral input at multipliers 1.0 / 0.6 / 0.25 — FA ON brakes linear and angular velocity to rest, FA OFF preserves velocity.
    - `test_arc_welder_repair_battery_and_heat`: 4 s firing on target repairs 1.0 integrity, battery 100 → 60, arc heat 15 kW while firing, recharge when idle, cannot fire at 0 battery, out-of-range yields 0 repair.
    - `test_thrust_multiplier_and_hud_snapshot_compat`: `thrust_multiplier = 1.0` FA OFF accel equals Stage 2 `20 m/s²`, `1.1` → `22 m/s²`; empty Stage 3 snapshot strings → overlay identical to Stage 2; non-empty strings appear in order.
 
 ### 6.2 Headless Scene Verification (`godot --headless --path . -s res://tests/verify_scene.gd`)
 Extends `SceneTree`, captures engine/script errors via the existing logger, loads `res://scenes/stage3_systems.tscn`, steps physics (use `shuttle_controller.step_simulation()` / large deterministic `dt` loops for long thermal timelines — never wall-clock waits > a few seconds), and asserts:
-1. Jolt, `main_scene == "res://scenes/stage3_systems.tscn"`, all 34 `[input]` actions, layer 8 `ShipModule`, 0 `CSGShape3D` nodes in `ShuttleGrid`, 4 `ShipModuleNode`s present in the Engineering Bay with layer bit `128`.
+1. Jolt, `main_scene == "res://scenes/stage3_systems.tscn"`, all 32 `[input]` actions, layer 8 `ShipModule`, 0 `CSGShape3D` nodes in `ShuttleGrid`, 4 `ShipModuleNode`s present in the Engineering Bay with layer bit `128`.
 2. Player standing in cockpit; HUD `Ship Heat` reads a live numeric `%` (not `N/A`); `CockpitPowerMfdLabel` / `CockpitThermalMfdLabel` text non-empty.
 3. Pip routing: `add_pip(ENG)` ×2 → `[2,4,2]` or per donor rules, thrust multiplier `1.1`, MFD text reflects it; `reset_pips()`.
 4. Sit (continuous transition), undock, thrust out of the bay (Stage 2 path), confirm `FREE_FLIGHT`.
 5. Silent Running ON → step until `thermal_warning` (HUD `ThermalWarningLabel` visible, heat ≥ 100%) → continue until auto-vent at ≥150% or manual vent; verify heat-induced module integrity loss occurred.
 6. `debug_damage_module("reactor_core")` → reactor `DAMAGED`, module node sparking, red material, thrust multiplier reduced.
-7. With velocity non-zero, exit pilot seat (continuous `EXITING_SEAT → STANDING`) → autopilot auto-engages `DRIFT HOLD`; over 120 frames velocity vector and attitude held (|Δv| < 0.5 m/s, attitude drift < 1°), `FA ON`.
+7. With velocity non-zero and FA OFF, exit pilot seat (continuous `EXITING_SEAT → STANDING`); over 120 frames velocity and attitude are unchanged (|Δv| < 0.5 m/s, < 1°) and FA stays OFF. After the repair, FA ON with nobody seated brakes the ship to rest and produces interior thrust gravity.
 8. Move the player to Engineering (teleport-free: drive `global_position` along the corridor in steps or use locomotion test input), confirm `HazardZone` shock fires at least once near the sparking reactor, equip welder, `set_test_target(reactor)` + `set_test_tool_trigger(true)` until reactor `OPERATIONAL` (≤ ~5 s sim), sparks stop, green material restored, battery decreased.
 9. Vents open → heat decreases over sim time; all four HUD fields (`Grid ID`, `Local Gravity`, `Local Velocity`, live `Ship Heat %`) non-empty and updating → 0 errors → print `[PASS] Stage 3 scene verification passed with 0 errors.` → `quit(0)`.
 

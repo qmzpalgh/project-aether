@@ -6,6 +6,7 @@ extends RefCounted
 
 const DebugMaterialsScript := preload("res://src/physics/debug_materials.gd")
 const InteractableConsoleScript := preload("res://src/physics/interactable_console.gd")
+const ShipModuleNodeScript := preload("res://src/entities/ship_module_node.gd")
 
 const LAYER_SHUTTLE_STATIC := 2
 const LAYER_SHUTTLE_FERROUS := 10  # Layer 2 (ShuttleStatic) | Layer 4 (FerrousSurface)
@@ -14,8 +15,10 @@ const LAYER_SHUTTLE_FERROUS := 10  # Layer 2 (ShuttleStatic) | Layer 4 (FerrousS
 ## Builds the canonical 5-room shuttle under `shuttle_root` and returns interactive handles.
 static func build(
 	shuttle_root: Node3D,
-	enable_stage2_cockpit: bool = false
+	enable_stage2_cockpit: bool = false,
+	enable_stage3_systems: bool = false
 ) -> Dictionary:
+	var stage2_cockpit := enable_stage2_cockpit or enable_stage3_systems
 	var orange := DebugMaterialsScript.orange_zero_g()
 	var green := DebugMaterialsScript.green_interactive()
 	var glass := DebugMaterialsScript.canopy_glass()
@@ -25,13 +28,20 @@ static func build(
 	shuttle_root.add_child(hull_root)
 
 	var airlock_refs := _build_airlock(hull_root, orange, green)
-	_build_engineering_bay(hull_root, orange)
+	var eng_refs := _build_engineering_bay(hull_root, orange, green, enable_stage3_systems)
 	_build_cargo_hold(hull_root, orange)
-	var cockpit_refs := _build_cockpit(hull_root, orange, green, glass, enable_stage2_cockpit)
+	var cockpit_refs := _build_cockpit(
+		hull_root,
+		orange,
+		green,
+		glass,
+		stage2_cockpit,
+		enable_stage3_systems
+	)
 	_build_lower_srv_bay(hull_root, orange)
 
 	var pods_root: Node3D = null
-	if enable_stage2_cockpit:
+	if stage2_cockpit:
 		pods_root = _build_exterior_pods(hull_root, orange)
 
 	var result := {
@@ -40,7 +50,7 @@ static func build(
 		"hatch_body": airlock_refs["hatch_body"],
 		"cockpit_mfd_label": cockpit_refs["mfd_center"],
 	}
-	if enable_stage2_cockpit:
+	if stage2_cockpit:
 		result["pilot_seat_console"] = cockpit_refs["seat_console"]
 		result["pilot_seat_anchor"] = cockpit_refs["seat_anchor"]
 		result["pilot_stand_anchor"] = cockpit_refs["stand_anchor"]
@@ -51,6 +61,12 @@ static func build(
 		result["prograde_marker"] = cockpit_refs["prograde_marker"]
 		result["retrograde_marker"] = cockpit_refs["retrograde_marker"]
 		result["exterior_pods"] = pods_root
+	if enable_stage3_systems:
+		result["ship_modules"] = eng_refs["ship_modules"]
+		result["engineering_status_panel"] = eng_refs["status_panel"]
+		result["power_mfd_label"] = cockpit_refs["mfd_power"]
+		result["thermal_mfd_label"] = cockpit_refs["mfd_thermal"]
+		result["silent_running_console"] = cockpit_refs["silent_console"]
 	return result
 
 
@@ -123,7 +139,12 @@ static func _build_airlock(parent: Node3D, orange: Material, green: Material) ->
 	}
 
 
-static func _build_engineering_bay(parent: Node3D, orange: Material) -> void:
+static func _build_engineering_bay(
+	parent: Node3D,
+	orange: Material,
+	green: Material,
+	enable_stage3_systems: bool = false
+) -> Dictionary:
 	var room := Node3D.new()
 	room.name = "Room_EngineeringBay"
 	parent.add_child(room)
@@ -135,12 +156,16 @@ static func _build_engineering_bay(parent: Node3D, orange: Material) -> void:
 	_add_box_body(room, "EngWallEast", Vector3(3.6, 0.0, 4.25), Vector3(0.2, 3.4, 5.5), orange, LAYER_SHUTTLE_STATIC)
 
 	# Reactor Core at (0, 0, +4.2), leaving >= 2.0 m side aisles (x in [-3.0, -0.9] and [+0.9, +3.0]).
-	_add_box_body(room, "ReactorCore", Vector3(0.0, -0.1, 4.2), Vector3(1.8, 2.8, 1.8), orange, LAYER_SHUTTLE_STATIC)
-	_add_label(room, "ReactorLabel", Vector3(0.0, 0.9, 5.2), "REACTOR CORE (STAGE 3)", 28)
-
 	# Radiator Manifolds at x = +-3.2.
-	_add_box_body(room, "RadiatorManifoldPort", Vector3(-3.2, -0.2, 4.2), Vector3(0.4, 2.0, 3.0), orange, LAYER_SHUTTLE_STATIC)
-	_add_box_body(room, "RadiatorManifoldStbd", Vector3(3.2, -0.2, 4.2), Vector3(0.4, 2.0, 3.0), orange, LAYER_SHUTTLE_STATIC)
+	var refs := {}
+	if enable_stage3_systems:
+		refs = _build_stage3_engineering_modules(room, green)
+	else:
+		_add_box_body(room, "ReactorCore", Vector3(0.0, -0.1, 4.2), Vector3(1.8, 2.8, 1.8), orange, LAYER_SHUTTLE_STATIC)
+		_add_box_body(room, "RadiatorManifoldPort", Vector3(-3.2, -0.2, 4.2), Vector3(0.4, 2.0, 3.0), orange, LAYER_SHUTTLE_STATIC)
+		_add_box_body(room, "RadiatorManifoldStbd", Vector3(3.2, -0.2, 4.2), Vector3(0.4, 2.0, 3.0), orange, LAYER_SHUTTLE_STATIC)
+	var reactor_text := "REACTOR CORE" if enable_stage3_systems else "REACTOR CORE (STAGE 3)"
+	_add_label(room, "ReactorLabel", Vector3(0.0, 0.9, 5.2), reactor_text, 28)
 	_add_label(room, "RadiatorLabel", Vector3(-2.9, 0.95, 4.2), "RADIATOR MANIFOLD", 24, Vector3(0.0, PI * 0.5, 0.0))
 
 	# FSD Housing socket on port-aft corner (leaving z = +2.0 clear for boarding/testing).
@@ -151,6 +176,38 @@ static func _build_engineering_bay(parent: Node3D, orange: Material) -> void:
 	_add_box_body(room, "EngCargoBulkheadW", Vector3(-2.55, 0.0, 1.5), Vector3(2.3, 3.4, 0.2), orange, LAYER_SHUTTLE_STATIC)
 	_add_box_body(room, "EngCargoBulkheadE", Vector3(2.55, 0.0, 1.5), Vector3(2.3, 3.4, 0.2), orange, LAYER_SHUTTLE_STATIC)
 	_add_box_body(room, "EngCargoBulkheadLintel", Vector3(0.0, 1.45, 1.5), Vector3(2.8, 0.5, 0.2), orange, LAYER_SHUTTLE_STATIC)
+	return refs
+
+
+## Replaces the Stage 1-2 static Engineering props with damageable ShipModuleNode casings.
+static func _build_stage3_engineering_modules(room: Node3D, green: Material) -> Dictionary:
+	var modules := {}
+	# [module_id, node_name, center, size, status label offset toward the aisles]
+	var specs := [
+		["reactor_core", "ReactorCore", Vector3(0.0, -0.1, 4.2), Vector3(1.8, 2.8, 1.8), Vector3(0.0, 1.25, -1.05)],
+		["radiator_port", "RadiatorManifoldPort", Vector3(-3.2, -0.2, 4.2), Vector3(0.4, 2.0, 3.0), Vector3(0.45, 1.4, 0.0)],
+		["radiator_stbd", "RadiatorManifoldStbd", Vector3(3.2, -0.2, 4.2), Vector3(0.4, 2.0, 3.0), Vector3(-0.45, 1.4, 0.0)],
+		["power_conduit", "PowerConduit", Vector3(2.4, -0.4, 6.0), Vector3(1.0, 1.8, 1.2), Vector3(0.0, 1.2, 0.0)],
+	]
+	for spec in specs:
+		var node := ShipModuleNodeScript.new()
+		node.name = spec[1]
+		node.position = spec[2]
+		room.add_child(node)
+		node.setup(spec[0], spec[3], green)
+		node.set_status_label_position(spec[4])
+		modules[spec[0]] = node
+
+	# Mounted on the starboard half of the Engineering/Cargo bulkhead, clear of the doorway.
+	var panel := _add_label(room, "EngineeringStatusPanel", Vector3(2.45, 0.6, 1.62), "ENGINEERING STATUS", 24)
+	panel.pixel_size = 0.0034
+	panel.modulate = Color(0.62, 1.0, 0.7)
+	panel.outline_size = 4
+
+	return {
+		"ship_modules": modules,
+		"status_panel": panel,
+	}
 
 
 static func _build_cargo_hold(parent: Node3D, orange: Material) -> void:
@@ -182,7 +239,8 @@ static func _build_cockpit(
 	orange: Material,
 	green: Material,
 	glass: Material,
-	enable_stage2_cockpit: bool = false
+	enable_stage2_cockpit: bool = false,
+	enable_stage3_systems: bool = false
 ) -> Dictionary:
 	var room := Node3D.new()
 	room.name = "Room_Cockpit"
@@ -270,7 +328,44 @@ static func _build_cockpit(
 	refs["boresight_reticle"] = boresight
 	refs["prograde_marker"] = prograde_marker
 	refs["retrograde_marker"] = retrograde_marker
+	if enable_stage3_systems:
+		_build_stage3_cockpit(room, orange, green, refs)
 	return refs
+
+
+## Adds power / thermal MFDs outboard of the Stage 2 MFDs plus a Silent Running wall console usable while standing.
+static func _build_stage3_cockpit(
+	room: Node3D,
+	orange: Material,
+	green: Material,
+	refs: Dictionary
+) -> void:
+	var power_block := _add_box_body(room, "PowerMfdConsoleBlock", Vector3(-2.05, -0.45, -8.1), Vector3(0.75, 0.45, 0.42), orange, LAYER_SHUTTLE_STATIC)
+	power_block.rotation = Vector3(0.0, 0.95, 0.0)
+	var mfd_power := _add_label(room, "CockpitPowerMfdLabel", Vector3(-1.98, -0.18, -8.04), "POWER MFD", 22, Vector3(-0.22, 0.95, 0.0))
+	mfd_power.modulate = Color(0.7, 0.86, 1.0)
+
+	var thermal_block := _add_box_body(room, "ThermalMfdConsoleBlock", Vector3(2.05, -0.45, -8.1), Vector3(0.75, 0.45, 0.42), orange, LAYER_SHUTTLE_STATIC)
+	thermal_block.rotation = Vector3(0.0, -0.95, 0.0)
+	var mfd_thermal := _add_label(room, "CockpitThermalMfdLabel", Vector3(1.98, -0.18, -8.04), "THERMAL MFD", 22, Vector3(-0.22, -0.95, 0.0))
+	mfd_thermal.modulate = Color(1.0, 0.72, 0.5)
+
+	for label in [mfd_power, mfd_thermal]:
+		label.pixel_size = 0.0018
+		label.outline_size = 4
+		# Anchor text to the console top so multi-line readouts grow upward.
+		label.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+
+	var silent_console := InteractableConsoleScript.new()
+	silent_console.name = "SilentRunningConsole"
+	silent_console.position = Vector3(-2.385, -0.1, -6.2)
+	silent_console.setup("silent_running", "[F] Silent Running (OFF)", green, Vector3(0.24, 0.3, 0.36))
+	room.add_child(silent_console)
+	_add_label(room, "SilentRunningLabel", Vector3(-2.38, 0.2, -6.2), "SILENT RUNNING", 20, Vector3(0.0, PI * 0.5, 0.0))
+
+	refs["mfd_power"] = mfd_power
+	refs["mfd_thermal"] = mfd_thermal
+	refs["silent_console"] = silent_console
 
 
 static func _build_canopy_boresight(parent: Node3D) -> Node3D:

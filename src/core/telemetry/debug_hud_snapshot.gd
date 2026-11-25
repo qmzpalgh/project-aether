@@ -10,6 +10,9 @@ var locomotion_mode: String = "WALK"
 var mag_boots_latched: bool = false
 var flight_status: String = ""
 var combat_lockout_text: String = ""
+var systems_status: String = ""
+var tool_status: String = ""
+var thermal_warning_text: String = ""
 
 
 func format_grid_id() -> String:
@@ -45,6 +48,9 @@ func format_full_overlay() -> String:
 		lines.append(flight_status)
 	if not combat_lockout_text.is_empty():
 		lines.append(combat_lockout_text)
+	for extra in [systems_status, thermal_warning_text, tool_status]:
+		if not extra.is_empty():
+			lines.append(extra)
 	return "\n".join(lines)
 
 

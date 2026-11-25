@@ -1,0 +1,69 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://src/physics/stage3_systems.gd" id="1_stage3"]
+[ext_resource type="Script" path="res://src/physics/grid_manager.gd" id="2_gridmgr"]
+[ext_resource type="Script" path="res://src/physics/physics_grid_node.gd" id="3_gridnode"]
+[ext_resource type="Script" path="res://src/physics/spoke_tram.gd" id="4_tram"]
+[ext_resource type="Script" path="res://src/entities/vehicle_vanity_camera.gd" id="5_vanity"]
+[ext_resource type="Script" path="res://src/entities/shuttle_controller.gd" id="6_shuttle_ctrl"]
+[ext_resource type="Script" path="res://src/entities/player_controller.gd" id="7_player"]
+[ext_resource type="Script" path="res://src/ui/debug_hud.gd" id="8_hud"]
+
+[sub_resource type="Environment" id="Environment_space"]
+background_mode = 1
+background_color = Color(0.015, 0.022, 0.045, 1)
+ambient_light_source = 2
+ambient_light_color = Color(0.32, 0.38, 0.48, 1)
+ambient_light_energy = 0.85
+
+[node name="Stage3Systems" type="Node3D"]
+script = ExtResource("1_stage3")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Environment_space")
+
+[node name="DirectionalLight3D" type="DirectionalLight3D" parent="."]
+transform = Transform3D(0.882948, 0.313787, -0.348995, 0, 0.743145, 0.669131, 0.469472, -0.590808, 0.656159, 0, 30, 0)
+light_energy = 1.4
+
+[node name="GridManager" type="Node" parent="."]
+script = ExtResource("2_gridmgr")
+
+[node name="SystemFrame" type="Node3D" parent="."]
+script = ExtResource("3_gridnode")
+grid_id = "SystemFrame"
+priority = 0
+create_bounds_area = false
+
+[node name="StationGrid" type="Node3D" parent="."]
+script = ExtResource("3_gridnode")
+grid_id = "StationGrid"
+priority = 10
+bounds_center = Vector3(0, -245, 19)
+bounds_extents = Vector3(130, 270, 28.5)
+
+[node name="SpokeTram" type="AnimatableBody3D" parent="StationGrid"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -2, 0)
+script = ExtResource("4_tram")
+
+[node name="ShuttleGrid" type="Node3D" parent="StationGrid"]
+transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, 0, 0, 24)
+script = ExtResource("3_gridnode")
+grid_id = "ShuttleGrid"
+priority = 20
+bounds_center = Vector3(0, 0, 0.2)
+bounds_extents = Vector3(3.7, 1.7, 10.5)
+is_locked_to_parent = true
+
+[node name="VehicleVanityCamera" type="Node3D" parent="StationGrid/ShuttleGrid"]
+script = ExtResource("5_vanity")
+
+[node name="ShuttleController" type="Node" parent="."]
+script = ExtResource("6_shuttle_ctrl")
+
+[node name="Player" type="CharacterBody3D" parent="."]
+transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, 0, -0.6, 30.1)
+script = ExtResource("7_player")
+
+[node name="DebugHUD" type="CanvasLayer" parent="."]
+script = ExtResource("8_hud")

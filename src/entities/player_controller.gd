@@ -11,6 +11,7 @@ const InteractableConsoleScript := preload("res://src/physics/interactable_conso
 const SpokeTramScript := preload("res://src/physics/spoke_tram.gd")
 const SeatTransitionModelScript := preload("res://src/core/flight/seat_transition_model.gd")
 const ShuttleControllerScript := preload("res://src/entities/shuttle_controller.gd")
+const ArcWelderToolScript := preload("res://src/entities/arc_welder_tool.gd")
 
 const LAYER_PLAYER := 4
 const MASK_WORLD_SOLIDS := 11  # Layer 1 (StationStatic) | Layer 2 (ShuttleStatic) | Layer 4 (FerrousSurface)
@@ -19,6 +20,7 @@ const LAYER_INTERACTIVE := 16
 const SHUTTLE_GRID_ID := "ShuttleGrid"
 const CAPSULE_HALF_HEIGHT := 0.875
 const TRAM_CEILING_CLEARANCE := 0.015
+const KNOCKBACK_DECAY_RATE := 4.0
 
 @export var mouse_sensitivity: float = 0.0022
 @export var max_pitch_deg: float = 85.0
@@ -43,6 +45,12 @@ var _shuttle_grid_ref: PhysicsGridNodeScript = null
 var _seat_anchor: Node3D = null
 var _stand_anchor: Node3D = null
 var _player_collider: CollisionShape3D = null
+
+var _stage3_enabled: bool = false
+var _arc_welder: ArcWelderToolScript = null
+var _test_tool_trigger: bool = false
+## Decaying world-space knockback; grounded locomotion modes recompute velocity every step.
+var _knockback_vel: Vector3 = Vector3.ZERO
 
 
 func _init() -> void:
@@ -87,6 +95,34 @@ func setup_stage2_flight(
 	if shuttle_controller != null and shuttle_controller.get_vanity_camera() != null:
 		shuttle_controller.get_vanity_camera().set_first_person_camera(camera_3d)
 	_push_hud_snapshot()
+
+
+## Enables Stage 3 ship-systems input, HUD telemetry, and (optionally) the handheld Arc Welder.
+func setup_stage3(tool_enabled: bool = true) -> void:
+	_ensure_rig()
+	_stage3_enabled = true
+	if tool_enabled and _arc_welder == null:
+		_arc_welder = ArcWelderToolScript.new()
+		_arc_welder.name = "ArcWelderTool"
+		camera_3d.add_child(_arc_welder)
+		_arc_welder.setup(camera_3d)
+	_push_hud_snapshot()
+
+
+func get_arc_welder_tool() -> ArcWelderToolScript:
+	return _arc_welder
+
+
+## Deterministic test helper holding / releasing the tool trigger.
+func set_test_tool_trigger(held: bool) -> void:
+	_test_tool_trigger = held
+
+
+## Applies a hazard shove: free-floating velocity change plus a decaying grounded knockback.
+func apply_hazard_impulse(impulse_world: Vector3) -> void:
+	velocity += impulse_world
+	if locomotion.mode != PlayerLocomotionModelScript.LocomotionMode.EVA_FLOAT:
+		_knockback_vel = impulse_world
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -139,8 +175,14 @@ func _physics_process(delta: float) -> void:
 	var gravity_accel: Vector3 = frame.compute_gravity_acceleration(local_pos)
 	var coriolis_accel: Vector3 = frame.compute_coriolis_acceleration(local_vel)
 	var gravity_g: Vector3 = frame.rotating_frame.compute_gravity_in_g(local_pos)
-	var gravity_mag_g: float = gravity_g.length()
 	var local_up: Vector3 = frame.rotating_frame.compute_local_up(local_pos, Vector3.UP)
+	var interior_accel := _get_interior_apparent_accel(active_node)
+	if interior_accel != Vector3.ZERO:
+		gravity_accel += interior_accel
+		gravity_g += interior_accel / PlayerLocomotionModelScript.STANDARD_GRAVITY
+		if gravity_g.length() >= PlayerLocomotionModelScript.WALK_GRAVITY_EXIT_G:
+			local_up = -gravity_g.normalized()
+	var gravity_mag_g: float = gravity_g.length()
 
 	var in_moving_tram: bool = (
 		active_node.grid_id == "StationGrid"
@@ -175,11 +217,14 @@ func _physics_process(delta: float) -> void:
 		tram_vel
 	)
 
-	velocity = active_node.local_to_world_dir(new_local_vel)
+	velocity = active_node.local_to_world_dir(new_local_vel) + _step_knockback(mode, delta)
 	move_and_slide()
 	_reconcile_moving_tram_and_colliders(active_node, in_moving_tram, tram_vel, delta)
 
 	_update_interaction_ray()
+	_handle_stage3_systems_inputs()
+	_handle_stage3_tool_inputs()
+	_step_tool(delta, Input.is_action_pressed("fire_tool") or _test_tool_trigger)
 	_push_hud_snapshot()
 
 
@@ -239,6 +284,9 @@ func enter_pilot_seat() -> bool:
 
 	_set_player_collision_enabled(false)
 	velocity = Vector3.ZERO
+	_knockback_vel = Vector3.ZERO
+	if _arc_welder != null:
+		_arc_welder.holster()
 	locomotion.mag_boots_requested = false
 	locomotion.mag_boots_latched = false
 	_push_hud_snapshot()
@@ -679,6 +727,7 @@ func _set_player_collision_enabled(enabled_col: bool) -> void:
 
 
 func _step_seated_or_transition(delta: float) -> void:
+	_step_tool(delta, false)
 	if seat_transition.is_transitioning():
 		if _shuttle_grid_ref == null:
 			return
@@ -723,6 +772,8 @@ func _handle_seated_flight_inputs(delta: float) -> void:
 
 	if shuttle_controller == null:
 		return
+
+	_handle_stage3_systems_inputs()
 
 	if Input.is_action_just_pressed("toggle_flight_assist"):
 		shuttle_controller.toggle_flight_assist()
@@ -776,7 +827,10 @@ func _handle_seated_flight_inputs(delta: float) -> void:
 			debug_hud.set_interaction_prompt("")
 		else:
 			var dock_action := "Undock" if shuttle_controller.is_docked() else "Dock"
-			debug_hud.set_interaction_prompt("[F] Exit Seat | [K] %s | [Z] FA | [C] RC | [V] Vanity" % dock_action)
+			var prompt := "[F] Exit Seat | [K] %s | [Z] FA | [C] RC | [V] Vanity" % dock_action
+			if _stage3_enabled:
+				prompt += " | [1-4] Pips | [X] Silent"
+			debug_hud.set_interaction_prompt(prompt)
 
 
 func _push_hud_snapshot() -> void:
@@ -793,11 +847,12 @@ func _push_hud_snapshot() -> void:
 		seated_snap.grid_id = SHUTTLE_GRID_ID
 		seated_snap.local_gravity_g = grav_g
 		seated_snap.local_velocity_mps = vel_body
-		seated_snap.ship_heat_percent = 0.0
+		seated_snap.ship_heat_percent = shuttle_controller.get_ship_heat_percent()
 		seated_snap.locomotion_mode = "PILOT_SEATED"
 		seated_snap.mag_boots_latched = locomotion.mag_boots_latched
 		seated_snap.flight_status = shuttle_controller.get_flight_status_text()
 		seated_snap.combat_lockout_text = shuttle_controller.get_combat_lockout().get_lockout_status_text()
+		_apply_stage3_hud_fields(seated_snap, true, false)
 		debug_hud.update_snapshot(seated_snap)
 		debug_hud.set_combat_reticle_visible(shuttle_controller.get_combat_lockout().is_combat_reticle_visible())
 		return
@@ -812,18 +867,95 @@ func _push_hud_snapshot() -> void:
 		world_vel = get_real_velocity()
 	var local_vel := active_node.world_to_local_dir(world_vel)
 
-	_last_gravity_g = frame.rotating_frame.compute_gravity_in_g(local_pos)
+	_last_gravity_g = (
+		frame.rotating_frame.compute_gravity_in_g(local_pos)
+		+ _get_interior_apparent_accel(active_node) / PlayerLocomotionModelScript.STANDARD_GRAVITY
+	)
 	_last_local_vel = local_vel
 
 	var snap := DebugHudSnapshotScript.new()
 	snap.grid_id = active_node.grid_id
 	snap.local_gravity_g = _last_gravity_g
 	snap.local_velocity_mps = local_vel
-	snap.ship_heat_percent = 0.0 if active_node.grid_id == SHUTTLE_GRID_ID else -1.0
+	var in_shuttle := active_node.grid_id == SHUTTLE_GRID_ID
+	if in_shuttle:
+		snap.ship_heat_percent = (
+			shuttle_controller.get_ship_heat_percent() if shuttle_controller != null else 0.0
+		)
 	snap.locomotion_mode = locomotion.get_mode_name()
 	snap.mag_boots_latched = locomotion.mag_boots_latched
-	if shuttle_controller != null and active_node.grid_id == SHUTTLE_GRID_ID:
+	if shuttle_controller != null and in_shuttle:
 		snap.flight_status = shuttle_controller.get_flight_status_text()
 		snap.combat_lockout_text = shuttle_controller.get_combat_lockout().get_lockout_status_text()
+	_apply_stage3_hud_fields(snap, in_shuttle, seat_transition == null or seat_transition.is_standing())
 	debug_hud.set_combat_reticle_visible(true)
 	debug_hud.update_snapshot(snap)
+
+
+func _apply_stage3_hud_fields(
+	snap: DebugHudSnapshotScript,
+	in_shuttle: bool,
+	show_tool: bool
+) -> void:
+	if not _stage3_enabled:
+		return
+	if in_shuttle and shuttle_controller != null:
+		snap.systems_status = shuttle_controller.get_systems_status_text()
+		snap.thermal_warning_text = shuttle_controller.get_thermal_warning_text()
+	if show_tool and _arc_welder != null:
+		snap.tool_status = _arc_welder.get_status_text()
+
+
+## Linear-thrust apparent acceleration while aboard the free-flying shuttle (zero otherwise).
+func _get_interior_apparent_accel(active_node: PhysicsGridNodeScript) -> Vector3:
+	if not _stage3_enabled or shuttle_controller == null or active_node.grid_id != SHUTTLE_GRID_ID:
+		return Vector3.ZERO
+	return shuttle_controller.get_interior_apparent_accel_local()
+
+
+func _step_knockback(mode: int, delta: float) -> Vector3:
+	# Floating / airborne motion already carries the impulse in `velocity`; re-adding it every step
+	# would compound. Only modes that overwrite velocity each step need the decaying term.
+	var overwrites_velocity := (
+		mode == PlayerLocomotionModelScript.LocomotionMode.MAG_BOOT
+		or (mode == PlayerLocomotionModelScript.LocomotionMode.WALK and is_on_floor())
+	)
+	if not overwrites_velocity:
+		_knockback_vel = Vector3.ZERO
+		return Vector3.ZERO
+	_knockback_vel *= exp(-KNOCKBACK_DECAY_RATE * delta)
+	if _knockback_vel.length_squared() < 0.0025:
+		_knockback_vel = Vector3.ZERO
+	return _knockback_vel
+
+
+## Ship power / Silent Running keys; live while seated or standing aboard the shuttle.
+func _handle_stage3_systems_inputs() -> void:
+	if not _stage3_enabled or shuttle_controller == null:
+		return
+	if not is_seated() and get_active_grid_id() != SHUTTLE_GRID_ID:
+		return
+	if Input.is_action_just_pressed("pip_sys"):
+		shuttle_controller.add_pip(0)
+	if Input.is_action_just_pressed("pip_eng"):
+		shuttle_controller.add_pip(1)
+	if Input.is_action_just_pressed("pip_wep"):
+		shuttle_controller.add_pip(2)
+	if Input.is_action_just_pressed("pip_reset"):
+		shuttle_controller.reset_pips()
+	if Input.is_action_just_pressed("toggle_silent_running"):
+		shuttle_controller.toggle_silent_running()
+	if Input.is_action_just_pressed("debug_damage_module"):
+		shuttle_controller.debug_damage_module()
+
+
+func _handle_stage3_tool_inputs() -> void:
+	if _arc_welder != null and Input.is_action_just_pressed("toggle_arc_welder"):
+		_arc_welder.toggle_equipped()
+
+
+func _step_tool(delta: float, trigger_held: bool) -> void:
+	if _arc_welder == null or shuttle_controller == null:
+		return
+	var systems := shuttle_controller.get_ship_systems()
+	_arc_welder.step_tool(delta, trigger_held, systems.power.get_tool_recharge_rate(), systems)

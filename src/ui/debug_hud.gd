@@ -12,6 +12,9 @@ var _heat_label: Label = null
 var _mode_label: Label = null
 var _flight_status_label: Label = null
 var _combat_lockout_label: Label = null
+var _systems_status_label: Label = null
+var _thermal_warning_label: Label = null
+var _tool_status_label: Label = null
 var _prompt_label: Label = null
 var _crosshair: ColorRect = null
 
@@ -57,6 +60,10 @@ func update_snapshot(snapshot: DebugHudSnapshotScript) -> void:
 		else:
 			_combat_lockout_label.add_theme_color_override("font_color", Color(0.52, 0.96, 0.62))
 
+	_set_optional_row(_systems_status_label, snapshot.systems_status)
+	_set_optional_row(_thermal_warning_label, snapshot.thermal_warning_text)
+	_set_optional_row(_tool_status_label, snapshot.tool_status)
+
 	_overlay_text = snapshot.format_full_overlay()
 
 
@@ -83,6 +90,24 @@ func get_flight_status_text() -> String:
 func get_combat_lockout_text() -> String:
 	_ensure_ui()
 	return _combat_lockout_label.text if _combat_lockout_label != null else ""
+
+
+## Returns the optional Stage 3 power status label text.
+func get_systems_status_text() -> String:
+	_ensure_ui()
+	return _systems_status_label.text
+
+
+## Returns the optional Stage 3 thermal warning label text.
+func get_thermal_warning_text() -> String:
+	_ensure_ui()
+	return _thermal_warning_label.text
+
+
+## Returns the optional Stage 3 handheld tool status label text.
+func get_tool_status_text() -> String:
+	_ensure_ui()
+	return _tool_status_label.text
 
 
 ## Displays or clears the bottom-center [F] interaction prompt.
@@ -175,6 +200,13 @@ func _ensure_ui() -> void:
 	_flight_status_label.visible = false
 	_combat_lockout_label = _create_row_label("CombatLockoutLabel", "")
 	_combat_lockout_label.visible = false
+	_systems_status_label = _create_row_label("SystemsStatusLabel", "")
+	_systems_status_label.visible = false
+	_thermal_warning_label = _create_row_label("ThermalWarningLabel", "")
+	_thermal_warning_label.add_theme_color_override("font_color", Color(1.0, 0.36, 0.16))
+	_thermal_warning_label.visible = false
+	_tool_status_label = _create_row_label("ToolStatusLabel", "")
+	_tool_status_label.visible = false
 
 	vbox.add_child(_grid_label)
 	vbox.add_child(_gravity_label)
@@ -183,6 +215,9 @@ func _ensure_ui() -> void:
 	vbox.add_child(_mode_label)
 	vbox.add_child(_flight_status_label)
 	vbox.add_child(_combat_lockout_label)
+	vbox.add_child(_systems_status_label)
+	vbox.add_child(_thermal_warning_label)
+	vbox.add_child(_tool_status_label)
 
 	_prompt_label = Label.new()
 	_prompt_label.name = "InteractionPrompt"
@@ -214,6 +249,11 @@ func _ensure_ui() -> void:
 	_crosshair.color = Color(0.9, 0.96, 1.0, 0.75)
 	_crosshair.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_crosshair)
+
+
+func _set_optional_row(label: Label, text: String) -> void:
+	label.text = text
+	label.visible = not text.is_empty()
 
 
 func _create_row_label(label_name: String, initial_text: String) -> Label:

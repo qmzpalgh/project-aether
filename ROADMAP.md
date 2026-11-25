@@ -5,6 +5,7 @@ This document holds milestones and endgame systems deferred beyond the Stages 1â
 ## Deferred Vertical-Slice Mechanics (Post-Stage-4)
 
 - **Supercruise Overcharge (SCO):** Manual overdrive mode surging Supercruise speed and acceleration out of deep gravity wells at the cost of thermal buildup, high fuel burn, and rotational control buffeting.
+- **Auto-Docking Autopilot:** A docking computer that flies the shuttle into the rotating station bay and onto its pad. It must be a distinct mode that owns the controls while engaged, rather than a second stabilization layer competing with Flight Assist. (Stage 3's Drift Hold / Attitude Hold autopilot was prototyped and removed for that reason; Flight Assist alone governs an unattended ship.)
 - **Coupled Atmosphere, Fire & Suction Hazards:** Multi-compartment ship O2 tracking, electrical/coolant fires depleting cabin O2 and escalating hull heat, directional hull-breach vacuum suction forces on unlatched crew, and helmet O2 depletion timers.
 - **Expanded Cockpit & Visor Presentation:** Full cockpit scanner globes, target holo-displays, canopy projectors, comms/navigation MFD menus, visor breach distortion/frost/crack shaders, depressurization audio cues, and decorative station observation lounges / animated cargo docks.
 
