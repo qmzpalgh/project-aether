@@ -14,6 +14,7 @@ const FINE_FACTOR := 1.5
 enum ScanResult { NONE, CLEAN, CAUGHT }
 
 var progress: float = 0.0
+var rate_multiplier: float = 1.0
 var completed: bool = false
 var last_message: String = ""
 
@@ -38,7 +39,7 @@ func step(
 		return ScanResult.NONE
 	if completed:
 		return ScanResult.NONE
-	progress = minf(progress + RATE_PER_S * get_signature(heat_percent, silent) * maxf(dt, 0.0), 1.0)
+	progress = minf(progress + RATE_PER_S * rate_multiplier * get_signature(heat_percent, silent) * maxf(dt, 0.0), 1.0)
 	if progress < 1.0:
 		return ScanResult.NONE
 	completed = true

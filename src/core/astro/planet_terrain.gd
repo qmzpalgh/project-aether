@@ -24,6 +24,8 @@ const BASIN_AMP := 1200.0
 const RIDGE_AMP := 800.0
 const HILL_AMP := 90.0
 const FINE_AMP := 2.5
+const CRATER_EMPTY := 0.33
+const HUMMOCK_AMP := 260.0
 # Crater tiers: cell wavelength (m), depth (m).
 const CRATER_TIERS := [[40000.0, 900.0], [5000.0, 260.0], [600.0, 45.0], [110.0, 3.5]]
 const CRATER_RADIUS_CELLS := 0.42
@@ -52,12 +54,19 @@ class Patch extends RefCounted:
 
 var radius_m: float = 1.0
 var relief_scale: float = 1.0
+## Stage 7 regional variety; off reproduces the Stage 4b surface exactly. Set before any sampling.
+var variation_enabled: bool = false
 
 var _basin: FastNoiseLite = null
 var _ridge: FastNoiseLite = null
 var _hill: FastNoiseLite = null
 var _fine: FastNoiseLite = null
 var _craters: Array[FastNoiseLite] = []
+var _crater_ids: Array[FastNoiseLite] = []
+var _crater_edges: Array[FastNoiseLite] = []
+var _region: FastNoiseLite = null
+var _warp: FastNoiseLite = null
+var _hummock: FastNoiseLite = null
 var _cache: Dictionary = {}
 
 
@@ -75,6 +84,16 @@ static func create(p_radius_m: float, p_relief_scale: float = 1.0, p_seed: int =
 		n.cellular_return_type = FastNoiseLite.RETURN_DISTANCE
 		n.cellular_distance_function = FastNoiseLite.DISTANCE_EUCLIDEAN
 		t._craters.append(n)
+		# Same cells, other outputs: a per-crater random id and the distance to the cell border.
+		var id_noise := n.duplicate() as FastNoiseLite
+		id_noise.cellular_return_type = FastNoiseLite.RETURN_CELL_VALUE
+		t._crater_ids.append(id_noise)
+		var edge_noise := n.duplicate() as FastNoiseLite
+		edge_noise.cellular_return_type = FastNoiseLite.RETURN_DISTANCE2_SUB
+		t._crater_edges.append(edge_noise)
+	t._region = _make_noise(p_seed + 40, 320000.0, 2, FastNoiseLite.FRACTAL_FBM)
+	t._warp = _make_noise(p_seed + 41, 70000.0, 2, FastNoiseLite.FRACTAL_FBM)
+	t._hummock = _make_noise(p_seed + 42, 22000.0, 3, FastNoiseLite.FRACTAL_FBM)
 	return t
 
 
@@ -92,6 +111,8 @@ static func _make_noise(p_seed: int, wavelength: float, octaves: int, fractal: i
 func height_at(dx: float, dy: float, dz: float) -> float:
 	if relief_scale == 0.0:
 		return 0.0
+	if variation_enabled:
+		return _height_varied(dx * radius_m, dy * radius_m, dz * radius_m)
 	var x := dx * radius_m
 	var y := dy * radius_m
 	var z := dz * radius_m
@@ -108,6 +129,53 @@ func height_at(dx: float, dy: float, dz: float) -> float:
 			h += (-1.0 + (1.0 + CRATER_RIM) * t * t) * float(CRATER_TIERS[i][1])
 		else:
 			h += CRATER_RIM * exp((1.0 - t) * 4.0) * float(CRATER_TIERS[i][1])
+	return h * relief_scale
+
+
+## Regional crater character in [0, 1] for one tier.
+func get_region_mask(x: float, y: float, z: float, tier: int) -> float:
+	var o := 911000.0 * (tier + 1)
+	return clampf(0.5 + 0.9 * _region.get_noise_3d(x + o, y - o, z + o * 0.5), 0.0, 1.0)
+
+
+## Regional variety: crater density / age differ by region, the crater lattice is domain-warped, and broad
+## hummocks fill the mid-range.
+func _height_varied(x: float, y: float, z: float) -> float:
+	var age := get_region_mask(x, y, z, 7)
+	var h := (
+		_basin.get_noise_3d(x, y, z) * BASIN_AMP
+		+ _ridge.get_noise_3d(x, y, z) * RIDGE_AMP * lerpf(0.35, 1.15, age)
+		+ _hummock.get_noise_3d(x, y, z) * HUMMOCK_AMP * lerpf(1.2, 0.3, age)
+		+ _hill.get_noise_3d(x, y, z) * HILL_AMP
+		+ _fine.get_noise_3d(x, y, z) * FINE_AMP
+	)
+	var wx := _warp.get_noise_3d(x, y, z)
+	var wy := _warp.get_noise_3d(y + 5.0e5, z, x)
+	var wz := _warp.get_noise_3d(z, x, y - 5.0e5)
+	for i in range(4):
+		var wave: float = CRATER_TIERS[i][0]
+		var warp := wave * 0.45
+		var amp := lerpf(0.15, 1.4, get_region_mask(x, y, z, i)) * float(CRATER_TIERS[i][1])
+		var px := x + wx * warp
+		var py := y + wy * warp
+		var pz := z + wz * warp
+		# Each crater has its own size; a third of the cells hold none, and small ones are the most common.
+		var id := fposmod(_crater_ids[i].get_noise_3d(px, py, pz) * 37.7, 1.0)
+		if id < CRATER_EMPTY:
+			continue
+		var pick := (id - CRATER_EMPTY) / (1.0 - CRATER_EMPTY)
+		var size := lerpf(0.3, 1.0, pick * pick)
+		var t := (_craters[i].get_noise_3d(px, py, pz) + 1.0) / (CRATER_RADIUS_CELLS * size)
+		if t > 2.2:
+			continue
+		amp *= size * smoothstep(0.0, 0.12, _crater_edges[i].get_noise_3d(px, py, pz) + 1.0)
+		if t < 1.0:
+			# Fresh bowls (t^2) versus degraded flat floors (t^6).
+			var floor_depth := lerpf(1.0, 0.55, age)
+			var bowl := lerpf(t * t, t * t * t * t * t * t, age)
+			h += (-floor_depth + (floor_depth + CRATER_RIM * 0.8) * bowl) * amp
+		else:
+			h += CRATER_RIM * 0.8 * exp((1.0 - t) * 4.0) * (1.0 - smoothstep(1.6, 2.2, t)) * amp
 	return h * relief_scale
 
 

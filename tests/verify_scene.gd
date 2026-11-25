@@ -1,5 +1,5 @@
 extends SceneTree
-## Stage 5 (galaxy map, hyperspace, fuel scooping) and Stage 6 (careers) run last, on top of the full earlier regression:
+## Stage 5 (galaxy), Stage 6 (careers), and Stage 7 (BGS, fleet, crew, polish) run last, on top of the full earlier regression:
 ## Headless Stage 4b scene verification: orbit -> glide -> touchdown -> walk -> SRV -> launch on the landable moon,
 ## on top of the Stage 4a regression: 64-bit star system, floating-origin rebasing, and a full Supercruise
 ## round trip (station -> gas giant -> moon -> station), on top of the Stage 3 regression: power pips, Silent Running / auto-vent thermal loop,
@@ -10,7 +10,7 @@ extends SceneTree
 ##   godot --headless --path . -s res://tests/verify_scene.gd
 ##   godot --headless --path . -s res://tests/verify_scene.gd -- --only=stage5   (development shortcut)
 
-const MAIN_SCENE_PATH := "res://scenes/stage6_careers.tscn"
+const MAIN_SCENE_PATH := "res://scenes/stage7_polish.tscn"
 const LEGACY_SCENE_PATHS := [
 	"res://scenes/stage1_station.tscn",
 	"res://scenes/stage2_flight.tscn",
@@ -18,6 +18,7 @@ const LEGACY_SCENE_PATHS := [
 	"res://scenes/stage4a_system.tscn",
 	"res://scenes/stage4b_surface.tscn",
 	"res://scenes/stage5_galaxy.tscn",
+	"res://scenes/stage6_careers.tscn",
 ]
 const MODULE_NODE_PATHS := {
 	"reactor_core": "ShuttleHull/Room_EngineeringBay/ReactorCore",
@@ -59,6 +60,7 @@ const PHASE_STAGE_CHECKS := 50
 const STAGE_CHECKS := [
 	["stage5", "res://tests/scene_checks/stage5_check.gd"],
 	["stage6", "res://tests/scene_checks/stage6_check.gd"],
+	["stage7", "res://tests/scene_checks/stage7_check.gd"],
 ]
 const MAX_TICKS := 40000
 const SIM_STEPS_PER_TICK := 8
@@ -122,6 +124,10 @@ const REQUIRED_INPUT_ACTIONS := [
 	"launch_probe",
 	"cycle_subsystem",
 	"services_confirm",
+	# Stage 7 actions
+	"toggle_debug_hud",
+	"quick_save",
+	"quick_load",
 ]
 
 
@@ -425,7 +431,7 @@ func _verify_project_settings() -> void:
 
 
 func _verify_input_actions() -> void:
-	_assert_true(REQUIRED_INPUT_ACTIONS.size() == 51, "Expected 51 required input actions")
+	_assert_true(REQUIRED_INPUT_ACTIONS.size() == 54, "Expected 54 required input actions")
 	for action in REQUIRED_INPUT_ACTIONS:
 		_assert_true(InputMap.has_action(action), "Missing InputMap action: %s" % action)
 

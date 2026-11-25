@@ -14,6 +14,10 @@ const SERVICES := [
 	["contacts", "CONTACTS", 4.0],
 	["refuel", "REFUEL", 8.0],
 ]
+const STAGE7_SERVICES := [
+	["shipyard", "SHIPYARD", 12.0],
+	["crew", "CREW LOUNGE", -11.0],
+]
 const SERVICE_Z := 7.6
 const RING_RADIUS_M := 500.0
 const MAX_CANISTERS := 32
@@ -21,12 +25,12 @@ const LAYER_STATION_STATIC := 1
 
 
 ## Adds service consoles to the ring concourse; returns id -> console.
-static func build_services(station_root: Node3D) -> Dictionary:
+static func build_services(station_root: Node3D, services: Array = SERVICES) -> Dictionary:
 	var parent := station_root.get_node("StationGeometry/RingConcourse") as Node3D
 	var blue := DebugMaterialsScript.blue_gravity()
 	var green := DebugMaterialsScript.green_interactive()
 	var out := {}
-	for spec in SERVICES:
+	for spec in services:
 		var theta: float = float(spec[2]) / RING_RADIUS_M
 		var root := Node3D.new()
 		root.name = "Service_%s" % spec[0]

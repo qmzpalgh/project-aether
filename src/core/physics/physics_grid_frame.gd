@@ -26,6 +26,8 @@ var is_locked_to_parent: bool = false
 var bounds_center: Vector3 = Vector3.ZERO
 var bounds_extents: Vector3 = Vector3.ZERO
 var priority: int = 0
+## Additional boxes (grid-local) that also count as inside, e.g. hull extensions.
+var extra_bounds: Array[AABB] = []
 ## Planetary mass acting in this grid: GM (0 = none) and the body centre in grid-local coordinates.
 var planet_gm: float = 0.0
 var planet_center_local: Vector3 = Vector3.ZERO
@@ -58,6 +60,9 @@ func get_depth() -> int:
 func is_point_inside_bounds(local_pos: Vector3, margin: float = 0.0) -> bool:
 	if bounds_extents == Vector3.ZERO:
 		return false
+	for box in extra_bounds:
+		if box.grow(margin).has_point(local_pos):
+			return true
 	var delta := (local_pos - bounds_center).abs()
 	return (
 		delta.x <= bounds_extents.x + margin

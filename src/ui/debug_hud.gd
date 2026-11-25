@@ -79,6 +79,18 @@ func update_snapshot(snapshot: DebugHudSnapshotScript) -> void:
 	_overlay_text = snapshot.format_full_overlay()
 
 
+## Hides or shows the telemetry panel; values keep updating either way.
+func toggle_panel() -> bool:
+	_ensure_ui()
+	_panel.visible = not _panel.visible
+	return _panel.visible
+
+
+func is_panel_visible() -> bool:
+	_ensure_ui()
+	return _panel.visible
+
+
 ## Shows or hides the center combat reticle dot (disabled while CombatLockout is active).
 func set_combat_reticle_visible(is_visible: bool) -> void:
 	_ensure_ui()

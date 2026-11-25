@@ -14,6 +14,7 @@ const SPOOL_HEAT_W := 200000.0
 
 var state: int = State.IDLE
 var timer_s: float = 0.0
+var spool_time_s: float = SPOOL_TIME_S
 var target_index: int = -1
 var aligned: bool = false
 var last_message: String = ""
@@ -75,7 +76,7 @@ func step(dt: float, heading_dot: float, block_reason: String = "") -> int:
 	match state:
 		State.SPOOLING:
 			timer_s += dt
-			if timer_s >= SPOOL_TIME_S:
+			if timer_s >= spool_time_s:
 				state = State.COUNTDOWN
 				timer_s = 0.0
 		State.COUNTDOWN:

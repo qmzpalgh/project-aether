@@ -13,6 +13,7 @@ const REFUEL_RATE_T_PER_S := 1.0
 var capacity_t: float = 16.0
 var fuel_t: float = 16.0
 var dry_mass_t: float = 42.0
+var reference_mass_t: float = REFERENCE_MASS_T
 var cargo_mass_t: float = 0.0
 var max_jump_fuel_t: float = 4.0
 ## Outfitting multiplier on range; 1.0 is the stock drive.
@@ -25,14 +26,14 @@ func get_total_mass_t() -> float:
 
 func get_jump_fuel(distance_ly: float) -> float:
 	var scaled := distance_ly / drive_efficiency
-	return BASE_JUMP_T + JUMP_COEFF * scaled * scaled * get_total_mass_t() / REFERENCE_MASS_T
+	return BASE_JUMP_T + JUMP_COEFF * scaled * scaled * get_total_mass_t() / reference_mass_t
 
 
 func get_range_with_fuel(fuel: float) -> float:
 	var usable := minf(fuel, max_jump_fuel_t) - BASE_JUMP_T
 	if usable <= 0.0:
 		return 0.0
-	return drive_efficiency * sqrt(usable / (JUMP_COEFF * get_total_mass_t() / REFERENCE_MASS_T))
+	return drive_efficiency * sqrt(usable / (JUMP_COEFF * get_total_mass_t() / reference_mass_t))
 
 
 ## Range right now.

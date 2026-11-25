@@ -41,6 +41,8 @@ var docking_controller: DockingControllerScript = null
 var combat_lockout: CombatLockoutScript = null
 var ship_systems: ShipSystemsModelScript = null
 var ship_module_nodes: Dictionary = {}
+## Hull-size thrust scale; 1.0 is the stock shuttle.
+var hull_thrust_factor: float = 1.0
 
 var scene_root: Node3D = null
 var grid_manager: GridManagerScript = null
@@ -236,7 +238,7 @@ func step_simulation(delta: float) -> void:
 	if delta <= 0.0:
 		return
 
-	flight_model.set_thrust_multiplier(ship_systems.power.get_thrust_multiplier())
+	flight_model.set_thrust_multiplier(ship_systems.power.get_thrust_multiplier() * hull_thrust_factor)
 	if star_system != null:
 		_begin_star_system_step(delta)
 

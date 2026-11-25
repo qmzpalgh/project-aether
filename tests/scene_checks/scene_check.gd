@@ -327,3 +327,49 @@ func eva_to(node: Node3D, points: Array, tolerance_m: float = 0.3) -> bool:
 			check(false, "EVA stalled short of %s at %s in %s" % [str(p), str(node.to_local(player.global_position)), node.name])
 			return false
 	return true
+
+
+func engage_cruise_away() -> void:
+	var anchor: String = ship.get("instance_frame").anchor_body_id
+	await aim(func() -> Vector3: return -dir_to(anchor), 10.0)
+	for _t in range(300):
+		if sys().get_distance_to(anchor, ship_pos()) > 1200.0:
+			break
+		ship.call("set_test_flight_input", Vector3(0.0, 0.0, -1.0), Vector3.ZERO)
+		sim(8)
+		await wait(1)
+	release_stick()
+	sim(60)
+	if not failed():
+		await engage_cruise()
+
+
+## Stands at a concourse terminal and uses it with a real look-at ray and [F].
+func _use_service(id: String) -> void:
+	var console: Node3D = scene.get("service_consoles")[id]
+	var stand: Vector3 = station_grid.to_local(console.global_position) + Vector3(0.0, -0.3, -1.5)
+	player.call("teleport_for_test_in_grid", "StationGrid", stand, Vector3.ZERO, true)
+	await wait(20)
+	check(absf((player.call("get_gravity_g") as Vector3).length() - 1.0) < 0.02, "concourse must be ~1.0 g")
+	var cam: Camera3D = player.get("camera_3d")
+	player.global_basis = Basis(Vector3.UP, PI)
+	var d := console.global_position - cam.global_position
+	player.get("camera_pivot").rotation.x = atan2(d.y, Vector2(d.x, d.z).length())
+	await wait(2)
+	check(String(hud.call("get_prompt_text")).contains("[F]"), "terminal %s must show a prompt" % id)
+	await press("interact")
+
+
+func _confirm_row(text: String) -> String:
+	var ui := scene.get_node("StationServices")
+	var row := int(ui.call("find_row", text))
+	check(row >= 0, "terminal has no row '%s'" % text)
+	if row < 0:
+		return ""
+	for _i in range(60):
+		if int(ui.get("selected")) == row:
+			break
+		await press("flight_pitch_down")
+	check(int(ui.get("selected")) == row, "could not select '%s'" % text)
+	await press("services_confirm")
+	return String(ui.call("get_text"))

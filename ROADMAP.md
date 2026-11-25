@@ -1,6 +1,6 @@
 # Future Roadmap: Project Aether (Post-Vertical-Slice Milestones)
 
-This document holds milestones and endgame systems deferred beyond the completed Stages 1–5 and the active Stage 6 milestone in [SPEC.md](SPEC.md). None of the features below are active deliverables until they are promoted into `SPEC.md`; Stage 7 and later MUST NOT start until Stage 6 passes its headless unit and scene checks per `AGENTS.md` Gate Discipline.
+This document holds milestones and endgame systems deferred beyond the completed Stages 1–6 and the active Stage 7 milestone in [SPEC.md](SPEC.md). None of the features below are active deliverables until they are promoted into `SPEC.md`; Post-Stage-7 work MUST NOT start until Stage 7 passes its headless unit and scene checks per `AGENTS.md` Gate Discipline.
 
 ## Deferred Vertical-Slice Mechanics (Post-Stage-4)
 
@@ -9,22 +9,15 @@ This document holds milestones and endgame systems deferred beyond the completed
 - **Coupled Atmosphere, Fire & Suction Hazards:** Multi-compartment ship O2 tracking, electrical/coolant fires depleting cabin O2 and escalating hull heat, directional hull-breach vacuum suction forces on unlatched crew, and helmet O2 depletion timers.
 - **Expanded Cockpit & Visor Presentation:** Full cockpit scanner globes, target holo-displays, canopy projectors, comms/navigation MFD menus, visor breach distortion/frost/crack shaders, depressurization audio cues, and decorative station observation lounges / animated cargo docks.
 
-## Stage 7: Offline BGS, Multi-Ship Roster, NPC Crew & Polish Pass
-
-- **Offline Background Simulation (Lazy Dirty-Delta):** Deterministic offline BGS across `>= 10` interconnected inhabited core systems (scaling toward ~20,000 core systems via seed-derived baselines and lazy on-query dirty-delta evaluation), ticking faction influence, security levels, and markets across `Boom`, `Bust`, `War`, `Lockdown`, and `Famine`.
-- **Multi-Ship Roster & NPC Crewmates:** Multi-ship ownership and Shipyard hull switching, plus hirable NPC crewmates (cockpit co-pilots, turret operators, and onboard interior engineers).
-- **Multi-LOD Planetary Terrain & Polish Pass:** Multi-LOD spherical terrain streaming and surface shaders replacing Stage 4b greybox moons, alongside PBR materials, lighting, rigged seat/airlock animations, VFX, and `AudioStreamPlayer3D` spatial audio replacing Stages 1–6 greybox debug overrides across all implemented grids and hulls, plus toggleable Debug HUD support.
-- **Exit Criteria:** Gate passes when headless BGS transition, faction influence, and multi-ship roster persistence tests (`JSON` / `ConfigFile` / `ResourceSaver`) pass; full regression run including `tests/test_sanity.gd` exits `0`; and Stage 7 `.tscn` scenes instantiate with zero script or load errors.
-
 ## Polish Backlog
 
 Play-test findings on completed stages, tracked separately from feature milestones. Nothing here blocks a gate; each item is fixed only when explicitly scheduled (default: the Stage 7 polish pass). Causes are suspected, not yet confirmed.
 
 | ID | Area | Found | Observation | Suspected cause / where to look | Status |
 |---|---|---|---|---|---|
-| P-01 | Moon terrain LOD | Stage 4b | LOD changes pop visibly. | Four children swap in at once with no geomorph or cross-fade (`PlanetTerrainView._visit`). | Open |
-| P-02 | Moon from orbit | Stage 4b | The planet looks completely smooth from orbit, then terrain pops in up close. | Untextured sphere proxy above 600 km, then coarse chunks whose vertex normals and colors cannot carry sub-cell relief (`CelestialView`, `PlanetTerrainView`). | Open |
-| P-03 | Moon terrain variety | Stage 4b | Close-up terrain looks really good, but medium ranges show noticeable repetition. | Four fixed crater scales sharing one profile, with no regional variation in density or type (`PlanetTerrain.height_at`). | Open |
+| P-01 | Moon terrain LOD | Stage 4b | LOD changes pop visibly. | Four children swap in at once with no geomorph or cross-fade (`PlanetTerrainView._visit`). | Done (Stage 7) |
+| P-02 | Moon from orbit | Stage 4b | The planet looks completely smooth from orbit, then terrain pops in up close. | Untextured sphere proxy above 600 km, then coarse chunks whose vertex normals and colors cannot carry sub-cell relief (`CelestialView`, `PlanetTerrainView`). | Done (Stage 7) |
+| P-03 | Moon terrain variety | Stage 4b | Close-up terrain looks really good, but medium ranges show noticeable repetition. | Four fixed crater scales sharing one profile, with no regional variation in density or type (`PlanetTerrain.height_at`). | Done (Stage 7) |
 
 ## Post-Stage-7 Backlog
 
