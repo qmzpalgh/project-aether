@@ -3,6 +3,8 @@ extends Node
 ## Stage 7 presentation: environment, thruster plumes, eased airlock hatch, and weapon flash.
 
 const ShuttleFleetControllerScript := preload("res://src/entities/shuttle_fleet_controller.gd")
+const HullSkinBuilderScript := preload("res://src/physics/hull_skin_builder.gd")
+const HullSkinScript := preload("res://src/entities/hull_skin.gd")
 
 const HATCH_EASE := 6.0
 const FLASH_DECAY := 10.0
@@ -14,6 +16,7 @@ var _hatch: Node3D = null
 var _hatch_last: Vector3 = Vector3.ZERO
 var _hatch_offset: Vector3 = Vector3.ZERO
 var _flash: OmniLight3D = null
+var hull_skin: HullSkinScript = null
 
 
 func setup(p_ship: ShuttleFleetControllerScript, environment: WorldEnvironment, sun: DirectionalLight3D) -> void:
@@ -35,8 +38,17 @@ func setup(p_ship: ShuttleFleetControllerScript, environment: WorldEnvironment, 
 	_flash.light_energy = 0.0
 	ship.shuttle_grid.add_child(_flash)
 	ship.weapon_fired.connect(func() -> void: _flash.light_energy = 4.0)
-	ship.hull_changed.connect(func(_id: String) -> void: rebuild_plumes())
+	ship.hull_changed.connect(func(id: String) -> void:
+		apply_hull_skin(id)
+		rebuild_plumes()
+	)
+	apply_hull_skin(String(ship.roster.active_id))
 	rebuild_plumes()
+
+
+## Authored PBR exterior for hulls that have one (Wren); the others keep the restyled greybox.
+func apply_hull_skin(hull_id: String) -> void:
+	hull_skin = HullSkinBuilderScript.apply(ship.shuttle_grid, hull_id)
 
 
 func get_plume_count() -> int:
@@ -80,6 +92,8 @@ func _process(delta: float) -> void:
 	for p in _plumes:
 		p.visible = burn > 0.02
 		p.scale = Vector3(1.0, 0.25 + burn, 1.0)
+	if hull_skin != null:
+		hull_skin.set_burn(burn)
 	_flash.light_energy *= exp(-FLASH_DECAY * delta)
 	_ease_hatch(delta)
 

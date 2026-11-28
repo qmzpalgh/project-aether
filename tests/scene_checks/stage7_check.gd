@@ -2,6 +2,7 @@ extends "res://tests/scene_checks/scene_check.gd"
 ## Stage 7 end-to-end: BGS transitions -> prices, Small / Medium / Large hulls, NPC crew, saves, polish.
 
 const DebugMaterialsScript := preload("res://src/physics/debug_materials.gd")
+const HullSkinBuilderScript := preload("res://src/physics/hull_skin_builder.gd")
 
 const SaveGameScript := preload("res://src/core/save/save_game.gd")
 const SAVE_PATH := "user://verify_aether_save.json"
@@ -131,6 +132,7 @@ func _check_hulls() -> void:
 		for room in ROOMS[id]:
 			check(ext.get_node_or_null(room) != null, "%s needs %s" % [id, room])
 		check(host.call("_count_csg_nodes", shuttle_grid) == 0, "ship hulls must not use CSG")
+		_check_hull_skin(id)
 		signatures["%s/%.1f/%d" % [str(ROOMS[id]), float(ship.get("fuel").capacity_t), int(ship.get("cargo").capacity)]] = true
 		await _walk_hull(id)
 		if failed():
@@ -246,6 +248,29 @@ func _check_save() -> void:
 	passed("Phase F4: Saved and reloaded ledger, cargo, fleet, and crew")
 
 
+## The authored exterior shows exactly on hulls that have one, and the greybox pods it replaces hide
+## without losing the plume anchors.
+func _check_hull_skin(id: String) -> void:
+	var skin := shuttle_grid.get_node_or_null("ShuttleHull/HullSkin")
+	var expected := HullSkinBuilderScript.has_skin(id)
+	check((skin != null) == expected, "%s hull skin present=%s, expected %s" % [id, skin != null, expected])
+	if skin == null:
+		return
+	check(skin.call("get_model_mesh", "WrenHull") != null, "hull skin must carry the baked hull mesh")
+	check(skin.call("get_model_mesh", "WrenCanopyGlass") != null, "hull skin must carry canopy glass")
+	check((skin.get("glow_meshes") as Array).size() == 2, "hull skin needs two thruster glows")
+	var pods := shuttle_grid.get_node("ShuttleHull/ExteriorVisualPods") as Node3D
+	check(pods.visible, "plume anchors must stay live under the skin")
+	for child in pods.get_children():
+		var mesh_inst := child as MeshInstance3D
+		if mesh_inst == null:
+			continue
+		if String(mesh_inst.name).begins_with("MainThrusterBell"):
+			check(mesh_inst.visible and mesh_inst.mesh == null, "%s greybox mesh must be parked" % mesh_inst.name)
+		else:
+			check(not mesh_inst.visible, "%s greybox pod must hide under the skin" % mesh_inst.name)
+
+
 func _check_polish() -> void:
 	check(bool(hud.call("is_panel_visible")), "Debug HUD starts visible")
 	await press("toggle_debug_hud")
@@ -260,6 +285,7 @@ func _check_polish() -> void:
 	for id in audio:
 		check(audio[id] is AudioStreamPlayer3D and audio[id].stream.data.size() > 1000, "audio %s" % id)
 	check(int(scene.get("polish_effects").get_plume_count()) == 2, "two thruster plumes")
+	_check_hull_skin(String(ship.get("roster").active_id))
 	check(bool(ship.get("terrain").variation_enabled), "P-03 terrain variety must be live")
 
 	# P-01 / P-02: approach the moon and watch chunks morph in with relief maps.
